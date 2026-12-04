@@ -1,0 +1,409 @@
+// Tableau Météo : une carte par ville, passage glissant à chaque clic.
+//
+// Deux cartes seulement sont construites : la visible et la suivante. Au clic,
+// on remplit la seconde avec la ville suivante, puis les deux glissent ensemble
+// vers la gauche ; les rôles s'échangent ensuite (carrousel sans fin).
+#include <math.h>
+
+#include <initializer_list>
+#include <time.h>
+
+#include "net/network.h"
+#include "theme.h"
+#include "ui.h"
+#include "weather_icon.h"
+
+namespace ui {
+namespace {
+
+using weather::kCityCount;
+using weather::kHourlyPoints;
+
+constexpr uint32_t kSlideMs = 520;
+constexpr int32_t kIconSize = 170;
+constexpr int32_t kColX = 524;   // colonne de droite
+constexpr int32_t kColW = 280;
+
+struct Card {
+    lv_obj_t *root = nullptr;
+    lv_obj_t *icon = nullptr;
+    lv_obj_t *cond = nullptr;
+    lv_obj_t *city = nullptr;
+    lv_obj_t *place = nullptr;
+    lv_obj_t *temp = nullptr;
+    lv_obj_t *feels = nullptr;
+    lv_obj_t *minmax = nullptr;
+    lv_obj_t *hum_val = nullptr;
+    lv_obj_t *hum_bar = nullptr;
+    lv_obj_t *wind_val = nullptr;
+    lv_obj_t *wind_shaft = nullptr;
+    lv_obj_t *wind_head = nullptr;
+    lv_point_precise_t shaft_pts[2] = {};
+    lv_point_precise_t head_pts[3] = {};
+    lv_obj_t *press_val = nullptr;
+    lv_obj_t *chart = nullptr;
+    lv_chart_series_t *series = nullptr;
+    lv_obj_t *chart_hi = nullptr;
+    lv_obj_t *chart_lo = nullptr;
+    float hourly[kHourlyPoints] = {};
+    size_t hourly_count = 0;
+    float chart_min = 0;
+    int city_idx = -1;
+    int icon_kind = -1;   // pictogramme affiché (évite de relancer les animations)
+    bool icon_day = true;
+};
+
+lv_obj_t *row_caption(lv_obj_t *parent, int32_t y, const char *text) {
+    lv_obj_t *l = make_label(parent, fonts().s14, color::muted(), text);
+    lv_obj_set_pos(l, kColX, y);
+    return l;
+}
+
+lv_obj_t *row_value(lv_obj_t *parent, int32_t y, int32_t right_margin) {
+    lv_obj_t *l = make_label(parent, fonts().s18, color::text(), "-");
+    lv_obj_set_width(l, kColW - right_margin);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(l, kColX, y - 2);
+    return l;
+}
+
+class WeatherScreen : public Screen {
+  public:
+    const char *title() const override { return "Météo du monde"; }
+    const char *symbol() const override { return LV_SYMBOL_HOME; }
+
+    void build(lv_obj_t *body) override {
+        body_ = body;
+        for (Card &c : cards_) build_card(c);
+        lv_obj_set_x(cards_[1].root, kScreenW);
+
+        // Indicateur de ville (au-dessus des cartes)
+        lv_obj_t *dots = make_box(body);
+        lv_obj_set_size(dots, LV_SIZE_CONTENT, 8);
+        lv_obj_set_flex_flow(dots, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(dots, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(dots, 6, 0);
+        lv_obj_align(dots, LV_ALIGN_BOTTOM_LEFT, 250, -12);
+        for (auto &d : city_dots_) {
+            d = make_box(dots);
+            lv_obj_set_size(d, 8, 8);
+            lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_color(d, lv_color_white(), 0);
+            lv_obj_set_style_opa(d, LV_OPA_40, 0);
+        }
+
+        status_ = make_label(body, fonts().s14, lv_color_hex(0xCBD5E1));
+        lv_obj_align(status_, LV_ALIGN_BOTTOM_RIGHT, -16, -8);
+
+        net::weather_snapshot(report_);
+        seen_version_ = report_.version;
+        fill(cards_[front_], city_);
+        update_dots(false);
+        update_status();
+    }
+
+    void on_click() override {
+        if (sliding_) return;
+        const int next = (city_ + 1) % static_cast<int>(kCityCount);
+        Card &out = cards_[front_];
+        Card &in = cards_[1 - front_];
+        sliding_ = true;  // avant fill() : la courbe démarre à mi-glissement
+        fill(in, next);
+        lv_obj_set_x(in.root, kScreenW);
+        slide(out.root, 0, -kScreenW, false);
+        slide(in.root, kScreenW, 0, true);
+        city_ = next;
+        update_dots(true);
+    }
+
+    void tick_1s() override {
+        const uint32_t v = net::weather_version();
+        if (v != seen_version_) {
+            net::weather_snapshot(report_);
+            seen_version_ = report_.version;
+            if (!sliding_) fill(cards_[front_], city_);
+        } else if (!sliding_) {
+            update_place(cards_[front_]);  // heure locale de la ville
+        }
+        update_status();
+    }
+
+  private:
+    void build_card(Card &c) {
+        const Fonts &f = fonts();
+        c.root = make_box(body_);
+        lv_obj_set_size(c.root, kScreenW, kBodyH);
+        lv_obj_set_style_bg_opa(c.root, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_grad_dir(c.root, LV_GRAD_DIR_VER, 0);
+
+        c.icon = weather_icon_create(c.root, kIconSize);
+        lv_obj_set_pos(c.icon, 28, 20);
+        c.cond = make_label(c.root, f.s18, color::text());
+        lv_obj_set_width(c.cond, 226);
+        lv_obj_set_style_text_align(c.cond, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(c.cond, 0, 206);
+
+        c.city = make_label(c.root, f.s36, color::text());
+        lv_obj_set_pos(c.city, 244, 12);
+        c.place = make_label(c.root, f.s18, lv_color_hex(0xCBD5E1));
+        lv_obj_set_pos(c.place, 246, 58);
+        c.temp = make_label(c.root, f.s96, color::text());
+        lv_obj_set_pos(c.temp, 238, 76);
+        c.feels = make_label(c.root, f.s18, lv_color_hex(0xE2E8F0));
+        lv_obj_set_pos(c.feels, 246, 198);
+        c.minmax = make_label(c.root, f.s18, lv_color_hex(0xE2E8F0));
+        lv_obj_set_pos(c.minmax, 246, 224);
+
+        // Colonne de droite : humidité, vent, pression, courbe 24 h
+        row_caption(c.root, 14, "Humidité");
+        c.hum_val = row_value(c.root, 14, 0);
+        c.hum_bar = lv_bar_create(c.root);
+        lv_obj_set_size(c.hum_bar, kColW, 8);
+        lv_obj_set_pos(c.hum_bar, kColX, 40);
+        lv_bar_set_range(c.hum_bar, 0, 100);
+        lv_obj_set_style_bg_color(c.hum_bar, lv_color_white(), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(c.hum_bar, LV_OPA_20, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(c.hum_bar, color::accent(), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_grad_color(c.hum_bar, lv_color_hex(0x818CF8), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_grad_dir(c.hum_bar, LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
+        lv_obj_set_style_anim_duration(c.hum_bar, 600, 0);
+
+        row_caption(c.root, 62, "Vent");
+        c.wind_val = row_value(c.root, 62, 34);
+        c.wind_shaft = lv_line_create(c.root);
+        c.wind_head = lv_line_create(c.root);
+        for (lv_obj_t *l : {c.wind_shaft, c.wind_head}) {
+            lv_obj_set_pos(l, kColX + kColW - 26, 54);
+            lv_obj_set_style_line_width(l, 3, 0);
+            lv_obj_set_style_line_color(l, color::accent(), 0);
+            lv_obj_set_style_line_rounded(l, true, 0);
+        }
+
+        row_caption(c.root, 100, "Pression");
+        c.press_val = row_value(c.root, 100, 0);
+
+        row_caption(c.root, 134, "Prochaines 24 h");
+        c.chart = lv_chart_create(c.root);
+        lv_obj_set_pos(c.chart, kColX, 154);
+        lv_obj_set_size(c.chart, kColW, 92);
+        lv_chart_set_type(c.chart, LV_CHART_TYPE_LINE);
+        lv_chart_set_point_count(c.chart, kHourlyPoints);
+        lv_chart_set_div_line_count(c.chart, 3, 0);
+        lv_obj_set_style_bg_opa(c.chart, LV_OPA_0, 0);
+        lv_obj_set_style_border_width(c.chart, 0, 0);
+        lv_obj_set_style_pad_all(c.chart, 2, 0);
+        lv_obj_set_style_line_color(c.chart, lv_color_white(), LV_PART_MAIN);
+        lv_obj_set_style_line_opa(c.chart, LV_OPA_20, LV_PART_MAIN);
+        lv_obj_set_style_line_width(c.chart, 3, LV_PART_ITEMS);
+        lv_obj_set_style_width(c.chart, 0, LV_PART_INDICATOR);
+        lv_obj_set_style_height(c.chart, 0, LV_PART_INDICATOR);
+        c.series = lv_chart_add_series(c.chart, lv_color_hex(0xFDE68A), LV_CHART_AXIS_PRIMARY_Y);
+        c.chart_hi = make_label(c.root, f.s14, lv_color_hex(0xCBD5E1));
+        c.chart_lo = make_label(c.root, f.s14, lv_color_hex(0xCBD5E1));
+    }
+
+    void set_wind_arrow(Card &c, float from_deg) {
+        // La flèche montre où va le vent : direction d'origine + 180°
+        const float rad = (from_deg + 180.0f) * static_cast<float>(M_PI) / 180.0f;
+        const float dx = sinf(rad), dy = -cosf(rad);
+        const float cx = 13, cy = 13, len = 11;
+        const float tx = cx + dx * len, ty = cy + dy * len;
+        c.shaft_pts[0] = {static_cast<lv_value_precise_t>(cx - dx * len), static_cast<lv_value_precise_t>(cy - dy * len)};
+        c.shaft_pts[1] = {static_cast<lv_value_precise_t>(tx), static_cast<lv_value_precise_t>(ty)};
+        const float bx = tx - dx * 7, by = ty - dy * 7;
+        c.head_pts[0] = {static_cast<lv_value_precise_t>(bx - dy * 5), static_cast<lv_value_precise_t>(by + dx * 5)};
+        c.head_pts[1] = c.shaft_pts[1];
+        c.head_pts[2] = {static_cast<lv_value_precise_t>(bx + dy * 5), static_cast<lv_value_precise_t>(by - dx * 5)};
+        lv_line_set_points_mutable(c.wind_shaft, c.shaft_pts, 2);
+        lv_line_set_points_mutable(c.wind_head, c.head_pts, 3);
+    }
+
+    void set_icon(Card &c, weather::Icon kind, bool day) {
+        if (c.icon_kind != static_cast<int>(kind) || c.icon_day != day) {
+            weather_icon_set(c.icon, kind, day);
+            c.icon_kind = static_cast<int>(kind);
+            c.icon_day = day;
+        }
+        lv_color_t top, bottom;
+        weather_gradient(kind, day, top, bottom);
+        lv_obj_set_style_bg_color(c.root, top, 0);
+        lv_obj_set_style_bg_grad_color(c.root, bottom, 0);
+    }
+
+    void update_place(Card &c) {
+        const weather::City &city = weather::kCities[c.city_idx];
+        const weather::CityWeather &w = report_.city[c.city_idx];
+        const time_t now = time(nullptr);
+        if (w.valid && now > 1700000000) {
+            const time_t local = now + w.utc_offset_s;
+            struct tm t;
+            gmtime_r(&local, &t);
+            lv_label_set_text_fmt(c.place, "%s  " LV_SYMBOL_BULLET "  %02d:%02d", city.country, t.tm_hour, t.tm_min);
+        } else {
+            lv_label_set_text(c.place, city.country);
+        }
+    }
+
+    void fill(Card &c, int idx) {
+        const weather::City &city = weather::kCities[idx];
+        const weather::CityWeather &w = report_.city[idx];
+        c.city_idx = idx;
+        lv_label_set_text(c.city, city.name);
+        update_place(c);
+
+        if (!w.valid) {
+            set_icon(c, weather::Icon::Cloudy, true);
+            lv_label_set_text(c.cond, waiting_text());
+            lv_label_set_text(c.temp, "--°");
+            lv_label_set_text(c.feels, "");
+            lv_label_set_text(c.minmax, "");
+            lv_label_set_text(c.hum_val, "-");
+            lv_bar_set_value(c.hum_bar, 0, LV_ANIM_OFF);
+            lv_label_set_text(c.wind_val, "-");
+            lv_label_set_text(c.press_val, "-");
+            lv_obj_add_flag(c.wind_shaft, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(c.wind_head, LV_OBJ_FLAG_HIDDEN);
+            lv_chart_set_all_values(c.chart, c.series, LV_CHART_POINT_NONE);
+            lv_label_set_text(c.chart_hi, "");
+            lv_label_set_text(c.chart_lo, "");
+            return;
+        }
+
+        const weather::Condition cond = weather::describe(w.code);
+        set_icon(c, cond.icon, w.is_day);
+        lv_label_set_text(c.cond, cond.text);
+        lv_label_set_text_fmt(c.temp, "%ld°", lroundf(w.temp));
+        lv_label_set_text_fmt(c.feels, "Ressenti %ld°", lroundf(w.feels_like));
+        lv_label_set_text_fmt(c.minmax, "Min %ld°  " LV_SYMBOL_BULLET "  Max %ld°", lroundf(w.temp_min),
+                              lroundf(w.temp_max));
+        lv_label_set_text_fmt(c.hum_val, "%ld %%", lroundf(w.humidity));
+        lv_bar_set_value(c.hum_bar, lroundf(w.humidity), LV_ANIM_ON);
+        lv_label_set_text_fmt(c.wind_val, "%ld km/h %s", lroundf(w.wind_kmh), weather::cardinal(w.wind_dir));
+        lv_obj_remove_flag(c.wind_shaft, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(c.wind_head, LV_OBJ_FLAG_HIDDEN);
+        set_wind_arrow(c, w.wind_dir);
+        lv_label_set_text_fmt(c.press_val, "%ld hPa", lroundf(w.pressure));
+        fill_chart(c, w);
+    }
+
+    void fill_chart(Card &c, const weather::CityWeather &w) {
+        c.hourly_count = w.hourly_count;
+        if (!c.hourly_count) return;
+        float lo = w.hourly[0], hi = w.hourly[0];
+        for (size_t i = 0; i < c.hourly_count; ++i) {
+            c.hourly[i] = w.hourly[i];
+            lo = LV_MIN(lo, w.hourly[i]);
+            hi = LV_MAX(hi, w.hourly[i]);
+        }
+        c.chart_min = lo;
+        const int32_t y_lo = static_cast<int32_t>(floorf(lo - 1)) * 10;
+        const int32_t y_hi = static_cast<int32_t>(ceilf(hi + 1)) * 10;
+        lv_chart_set_axis_range(c.chart, LV_CHART_AXIS_PRIMARY_Y, y_lo, y_hi);
+        lv_label_set_text_fmt(c.chart_hi, "%ld°", lroundf(hi));
+        lv_label_set_text_fmt(c.chart_lo, "%ld°", lroundf(lo));
+        lv_obj_align_to(c.chart_hi, c.chart, LV_ALIGN_OUT_LEFT_TOP, -6, 0);
+        lv_obj_align_to(c.chart_lo, c.chart, LV_ALIGN_OUT_LEFT_BOTTOM, -6, 0);
+
+        // La courbe « se lève » depuis le minimum
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, &c);
+        lv_anim_set_exec_cb(&a, [](void *var, int32_t v) {
+            Card *card = static_cast<Card *>(var);
+            for (size_t i = 0; i < kHourlyPoints; ++i) {
+                if (i >= card->hourly_count) {
+                    lv_chart_set_value_by_id(card->chart, card->series, i, LV_CHART_POINT_NONE);
+                    continue;
+                }
+                const float t = card->chart_min + (card->hourly[i] - card->chart_min) * v / 1000.0f;
+                lv_chart_set_value_by_id(card->chart, card->series, i, lroundf(t * 10));
+            }
+            lv_chart_refresh(card->chart);
+        });
+        lv_anim_set_values(&a, 0, 1000);
+        lv_anim_set_duration(&a, 700);
+        lv_anim_set_delay(&a, sliding_ ? kSlideMs / 2 : 0);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_delete(&c, nullptr);
+        lv_anim_start(&a);
+    }
+
+    static void slide_done(lv_anim_t *a) {
+        auto *self = static_cast<WeatherScreen *>(lv_anim_get_user_data(a));
+        self->front_ = 1 - self->front_;
+        self->sliding_ = false;
+    }
+
+    void slide(lv_obj_t *obj, int32_t from, int32_t to, bool notify) {
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, obj);
+        lv_anim_set_exec_cb(&a, [](void *o, int32_t v) { lv_obj_set_x(static_cast<lv_obj_t *>(o), v); });
+        lv_anim_set_values(&a, from, to);
+        lv_anim_set_duration(&a, kSlideMs);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+        if (notify) {
+            lv_anim_set_user_data(&a, this);
+            lv_anim_set_completed_cb(&a, slide_done);
+        }
+        lv_anim_start(&a);
+    }
+
+    void update_dots(bool animate) {
+        for (size_t i = 0; i < kCityCount; ++i) {
+            lv_obj_t *d = city_dots_[i];
+            const bool active = static_cast<int>(i) == city_;
+            const int32_t w = active ? 24 : 8;
+            lv_obj_set_style_opa(d, active ? LV_OPA_COVER : LV_OPA_40, 0);
+            if (!animate) {
+                lv_obj_set_width(d, w);
+                continue;
+            }
+            lv_anim_t a;
+            lv_anim_init(&a);
+            lv_anim_set_var(&a, d);
+            lv_anim_set_exec_cb(&a, [](void *o, int32_t v) { lv_obj_set_width(static_cast<lv_obj_t *>(o), v); });
+            lv_anim_set_values(&a, lv_obj_get_width(d), w);
+            lv_anim_set_duration(&a, kSlideMs);
+            lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+            lv_anim_start(&a);
+        }
+    }
+
+    const char *waiting_text() const {
+        switch (net::status().state) {
+            case net::State::NoCredentials: return "WiFi non configuré";
+            case net::State::Connecting: return "Connexion WiFi…";
+            default: return "Chargement…";
+        }
+    }
+
+    void update_status() {
+        if (report_.updated_utc > 0) {
+            struct tm t;
+            const time_t when = static_cast<time_t>(report_.updated_utc);
+            localtime_r(&when, &t);
+            lv_label_set_text_fmt(status_, LV_SYMBOL_REFRESH "  Open-Meteo  %02d:%02d", t.tm_hour, t.tm_min);
+        } else {
+            lv_label_set_text(status_, waiting_text());
+            if (!sliding_ && !report_.city[city_].valid) lv_label_set_text(cards_[front_].cond, waiting_text());
+        }
+    }
+
+    lv_obj_t *body_ = nullptr;
+    Card cards_[2];
+    int front_ = 0;
+    int city_ = 0;
+    bool sliding_ = false;
+    lv_obj_t *city_dots_[kCityCount] = {};
+    lv_obj_t *status_ = nullptr;
+    weather::Report report_;
+    uint32_t seen_version_ = 0;
+};
+
+}  // namespace
+
+Screen *create_weather_screen() { return new WeatherScreen(); }
+
+}  // namespace ui
