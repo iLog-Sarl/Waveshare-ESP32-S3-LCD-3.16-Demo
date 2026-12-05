@@ -72,7 +72,12 @@ continuent d'être mises à jour, et clic / double clic fonctionnent toujours.
 Le premier `pio run` télécharge la plateforme pioarduino (core Arduino 3.3.11 /
 ESP-IDF 5.5) et les bibliothèques : depuis VS Code ou PowerShell plutôt que Git Bash.
 Le dépôt `WsLcd316Display` doit être présent dans `repos\Arduino\libraries`
-(`..\..\libraries\WsLcd316Display` depuis ce dossier).
+(`..\..\libraries\WsLcd316Display` depuis ce dossier), par exemple :
+
+```
+repos\Arduino\Démos>      git clone https://github.com/Mib314/Waveshare-ESP32-S3-LCD-3.16-Demo.git "Waweshare ESP32-S3_LCD_3.16"
+repos\Arduino\libraries>  git clone https://github.com/Mib314/WsLcd316Display.git
+```
 
 La compilation se fait dans `%USERPROFILE%\pio-build\DemoLCD316` (`workspace_dir`) :
 l'éditeur de liens xtensa échoue sur le chemin du projet, qui contient un accent (« Démos »).
