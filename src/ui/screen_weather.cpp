@@ -417,7 +417,7 @@ class WeatherScreen : public Screen {
 
     const char *waiting_text() const {
         switch (net::status().state) {
-            case net::State::NoCredentials: return "WiFi non configuré";
+            case net::State::AccessPoint: return "WiFi absent : point d'accès ouvert";
             case net::State::Connecting: return "Connexion WiFi…";
             default: return "Chargement…";
         }

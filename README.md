@@ -64,7 +64,9 @@ click / double click still work.
 
 1. Install VS Code and the **PlatformIO IDE** extension, then open this folder.
 2. Copy `include/secrets.example.h` to `include/secrets.h` and put your Wi-Fi SSID and
-   password in it. Without this file everything works except the weather and NTP time.
+   password in it, plus the recovery access point password (`WIFI_AP_PASSWORD`). Without
+   this file the board opens its access point at once and the network is entered on its
+   page (see [Wi-Fi recovery access point](#wi-fi-recovery-access-point)).
 3. Connect the board over USB-C, then **Upload** (PlatformIO toolbar) or:
    ```
    pio run -t upload
@@ -115,6 +117,35 @@ The list lives in **[config/cities.json](config/cities.json)**:
   screen shows Sierre only and the log says so (`[meteo] ERREUR`).
 - `pio test -e native` also checks that the shipped file loads.
 
+## Wi-Fi recovery access point
+
+The **known network** is the one entered on the access point's page (kept in non-volatile
+memory), otherwise the one in `include/secrets.h`.
+
+- **Network missing for 5 min** (at startup or after a loss): the board opens an access
+  point **`DémonstrateurESP32-XXXX`**, where `XXXX` are the last 4 digits of the MAC
+  address (shown on the Wi-Fi page of the System screen). Password: `WIFI_AP_PASSWORD` in
+  `include/secrets.h` ("demonstrateur" without that file). With no known network at all,
+  the access point opens at once.
+- **Retest every minute**: the board scans the channels (~2 s); if the known network is
+  visible, it connects and closes the access point.
+- **Settings page**: join the access point with a phone; the page opens by itself
+  (captive portal), otherwise go to **http://192.168.4.1**. It lists the networks seen in
+  the last scan; enter the network name and its password (empty for an open network). The
+  board tries the network **before** saving it: if the connection works, it saves it and
+  restarts; otherwise the access point stays open and the page shows the error (network
+  not found, password refused).
+- While the page is in use (opened or submitted), the retest waits 2 min: a connection
+  attempt moves the radio to another channel and would cut off the phone mid-entry.
+- On screen: header Wi-Fi icon in blue, a message when the access point opens, and a box
+  with its name and the page address on the Wi-Fi page of the System screen.
+- Why restart after saving: a flash write disables the cache and the interrupt feeding
+  the display waits (shifted image, see Technical choices). The network is the only thing
+  written to flash, right before the restart.
+- To try it without switching off your router: serial command `a` (access point at once).
+  If the known network is there, the retest finds it a minute later, or 2 min after the
+  page was last used.
+
 ## PlatformIO configuration
 
 - Platform **pioarduino 55.03.311** (the official `espressif32` registry is still on core 2.x).
@@ -134,7 +165,9 @@ src/
   input/button.*          click / double click / long press (logic testable on PC)
   input/button_reader.*   button sampled in its own task (5 ms), event queue
   sensors/sensors.*       I2C task: QMI8658 at 100 Hz, PCF85063
-  net/network.*           network task: Wi-Fi, NTP → RTC, Open-Meteo requests
+  net/network.*           network task: Wi-Fi, NTP → RTC, Open-Meteo requests, access point
+  net/wifi_recovery.*     recovery access point timing (testable on PC)
+  net/portal_page.*       access point settings page (testable on PC)
   weather/weather.*       city list loading, WMO codes, JSON parsing (testable on PC)
   ui/                     theme, animated icons, the three screens
   fonts/                  embedded Montserrat font (generated)
@@ -172,7 +205,8 @@ test/                     Unity tests on PC: pio test -e native
   `l` long press (freeze / resume), `f` LVGL performance monitor (frames/s, CPU load),
   `m` memory, `b` last reset reason, `d` every 2 s: core 1 interrupt latency (4 kHz probe)
   and render load (share of core 1, longest pass, pixels copied), `p` duration of a
-  PSRAM → SRAM copy, compared with the per-buffer budget. An internal LVGL error calls
+  PSRAM → SRAM copy, compared with the per-buffer budget, `a` Wi-Fi access point at once.
+  An internal LVGL error calls
   `abort()`: reboot with a backtrace rather than a frozen screen. On Windows, opening the
   port with DTR/RTS asserted (pyserial's default) may reset the board.
 - **TrueType font** (TinyTTF): LVGL's built-in fonts have no accented characters
@@ -212,8 +246,14 @@ After moving to WsLcd316Display (2026-12-05), checked in the serial log: same va
 (111 KB free SRAM, 41-line copy in 436 µs for a 1130 µs budget), Wi-Fi, weather and NTP
 received.
 
+Recovery access point (2026-12-05), checked in the serial log: command `a` → access point
+open; retest a minute later → known network seen, connected in 1.6 to 5 s, access point
+closed. Core 1 interrupt latency ≤ 1.09 ms throughout (1.13 ms budget).
+
 Still to check on the display:
 
+- settings page with a phone (captive portal, a wrong password, then the right one), and
+  the access point box on the Wi-Fi page;
 - landscape orientation (argument of `lvgl_port_init()`);
 - orientation of the IMU axes relative to the display: if the bubble moves the wrong way,
   adjust `kScreenRightAxis/Sign` and `kScreenUpAxis/Sign` in `src/ui/screen_motion.cpp`.

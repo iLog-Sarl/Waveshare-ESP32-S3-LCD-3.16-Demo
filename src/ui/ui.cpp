@@ -110,12 +110,28 @@ void refresh_header(Screen *s) {
         case net::State::Connecting:
             opa = (lv_tick_get() / 1000) % 2 ? LV_OPA_COVER : LV_OPA_30;  // clignote
             break;
-        default:
-            opa = LV_OPA_30;
+        case net::State::AccessPoint:
+            c = color::accent();  // point d'accès ouvert : bleu fixe
             break;
     }
     lv_obj_set_style_text_color(s->wifi_label, c, 0);
     lv_obj_set_style_text_opa(s->wifi_label, opa, 0);
+}
+
+// Annonce l'ouverture et la fermeture du point d'accès
+void announce_access_point() {
+    static net::State prev = net::State::Connecting;
+    const net::Status st = net::status();
+    if (st.state == prev) return;
+    char buf[96];
+    if (st.state == net::State::AccessPoint) {
+        snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI "  Point d'accès %s : http://%s", st.ap_ssid, st.ip);
+        toast(buf);
+    } else if (prev == net::State::AccessPoint && st.state == net::State::Connected) {
+        snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI "  WiFi retrouvé : %s", st.ssid);
+        toast(buf);
+    }
+    prev = st.state;
 }
 
 void next_screen(bool automatic);
@@ -128,6 +144,7 @@ uint32_t idle_ms_left() {
 void timer_1s(lv_timer_t *) {
     Screen *s = s_screens[s_current];
     refresh_header(s);
+    announce_access_point();
     s->tick_1s();
 }
 

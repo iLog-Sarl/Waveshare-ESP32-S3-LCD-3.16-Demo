@@ -65,7 +65,9 @@ continuent d'être mises à jour, et clic / double clic fonctionnent toujours.
 
 1. Installer VS Code et l'extension **PlatformIO IDE**, puis ouvrir ce dossier.
 2. Copier `include/secrets.example.h` en `include/secrets.h` et y mettre le SSID et le
-   mot de passe Wi-Fi. Sans ce fichier, tout fonctionne sauf la météo et l'heure NTP.
+   mot de passe Wi-Fi, ainsi que le mot de passe du point d'accès de récupération
+   (`WIFI_AP_PASSWORD`). Sans ce fichier, la carte ouvre tout de suite son point d'accès
+   et le réseau se saisit sur sa page (voir [WiFi : point d'accès de récupération](#wifi--point-daccès-de-récupération)).
 3. Brancher la carte en USB-C, puis **Upload** (barre PlatformIO) ou :
    ```
    pio run -t upload
@@ -118,6 +120,35 @@ La liste est dans **[config/cities.json](config/cities.json)** :
   n'affiche que Sierre et le journal le signale (`[meteo] ERREUR`).
 - `pio test -e native` vérifie aussi que le fichier livré se lit.
 
+## WiFi : point d'accès de récupération
+
+Le **réseau connu** est celui saisi sur la page du point d'accès (gardé en mémoire
+non volatile), sinon celui de `include/secrets.h`.
+
+- **Réseau absent depuis 5 min** (au démarrage ou après une perte) : la carte ouvre un
+  point d'accès **`DémonstrateurESP32-XXXX`**, où `XXXX` sont les 4 derniers chiffres
+  de l'adresse MAC (affichée sur la page Wi-Fi du tableau Système). Mot de passe :
+  `WIFI_AP_PASSWORD` dans `include/secrets.h` (« demonstrateur » sans ce fichier).
+  Sans réseau connu du tout, le point d'accès s'ouvre tout de suite.
+- **Retest chaque minute** : la carte balaye les canaux (~2 s) ; si le réseau connu est
+  visible, elle s'y connecte et ferme le point d'accès.
+- **Page de réglage** : se connecter au point d'accès avec un téléphone ; la page s'ouvre
+  d'elle-même (portail captif), sinon aller sur **http://192.168.4.1**. Elle propose les
+  réseaux vus au dernier balayage ; saisir le nom du réseau et son mot de passe (vide
+  pour un réseau ouvert). La carte essaie le réseau **avant** de l'enregistrer : si la
+  connexion réussit, elle l'enregistre et redémarre ; sinon le point d'accès reste ouvert
+  et la page indique l'erreur (réseau introuvable, mot de passe refusé).
+- Tant que la page sert (ouverte ou envoyée), le retest attend 2 min : un essai de
+  connexion fait changer de canal la radio et couperait le téléphone en pleine saisie.
+- À l'écran : icône Wi-Fi de l'en-tête en bleu, message à l'ouverture, encadré avec le
+  nom du point d'accès et l'adresse de la page sur la page Wi-Fi du tableau Système.
+- Pourquoi redémarrer après l'enregistrement : l'écriture en flash coupe le cache, et
+  l'interruption qui alimente l'écran attend (image décalée, voir Choix techniques). Le
+  réseau est la seule chose écrite en flash, juste avant le redémarrage.
+- Pour essayer sans couper son routeur : commande série `a` (point d'accès tout de
+  suite). Si le réseau connu est là, le retest le retrouve à la minute suivante, ou 2 min
+  après la dernière utilisation de la page.
+
 ## Configuration PlatformIO
 
 - Plateforme **pioarduino 55.03.311** (le registre officiel `espressif32` reste au core 2.x).
@@ -137,7 +168,9 @@ src/
   input/button.*          clic / double clic / appui long (logique testable sur PC)
   input/button_reader.*   lecture du bouton dans sa tâche (5 ms), file d'événements
   sensors/sensors.*       tâche I2C : QMI8658 à 100 Hz, PCF85063
-  net/network.*           tâche réseau : Wi-Fi, NTP → RTC, relevés Open-Meteo
+  net/network.*           tâche réseau : Wi-Fi, NTP → RTC, relevés Open-Meteo, point d'accès
+  net/wifi_recovery.*     délais du point d'accès de récupération (testable sur PC)
+  net/portal_page.*       page de réglage du point d'accès (testable sur PC)
   weather/weather.*       lecture de la liste des villes, codes WMO, analyse JSON (testable sur PC)
   ui/                     thème, pictogrammes animés, les trois tableaux
   fonts/                  police Montserrat embarquée (générée)
@@ -174,7 +207,8 @@ test/                     tests Unity sur PC : pio test -e native
   `l` appui long (fige / relance), `f` moniteur de performances LVGL (images/s, charge CPU), `m` mémoire,
   `b` cause du dernier redémarrage, `d` toutes les 2 s : latence des interruptions du cœur 1
   (sonde à 4 kHz) et charge du rendu (part du cœur 1, plus long passage, pixels recopiés),
-  `p` durée d'une recopie PSRAM → SRAM, comparée au budget par tampon. Une erreur interne de LVGL appelle
+  `p` durée d'une recopie PSRAM → SRAM, comparée au budget par tampon, `a` point d'accès
+  Wi-Fi tout de suite. Une erreur interne de LVGL appelle
   `abort()` : redémarrage avec trace plutôt qu'écran figé. Sous Windows, ouvrir le port
   avec DTR/RTS actifs (réglage par défaut de pyserial) peut redémarrer la carte.
 - **Police TrueType** (TinyTTF) : les polices compilées de LVGL n'ont pas d'accents
@@ -215,8 +249,15 @@ Après le passage à WsLcd316Display (2026-12-05), vérifié au journal série :
 (SRAM libre 111 Ko, recopie de 41 lignes 436 µs pour un budget de 1130 µs), Wi-Fi, météo
 et NTP reçus.
 
+Point d'accès de récupération (2026-12-05), vérifié au journal série : commande `a` →
+point d'accès ouvert ; retest une minute plus tard → réseau connu vu, connexion en 1,6 à
+5 s, point d'accès fermé. Latence des interruptions du cœur 1 ≤ 1,09 ms pendant tout
+l'essai (budget 1,13 ms).
+
 Reste à regarder à l'écran :
 
+- page de réglage avec un téléphone (portail captif, essai d'un mauvais mot de passe,
+  puis du bon), encadré du point d'accès sur la page Wi-Fi ;
 - sens du paysage (argument de `lvgl_port_init()`) ;
 - orientation des axes de l'IMU par rapport à l'écran : si la bulle part du mauvais côté,
   ajuster `kScreenRightAxis/Sign` et `kScreenUpAxis/Sign` dans `src/ui/screen_motion.cpp`.

@@ -145,6 +145,14 @@ class SystemScreen : public Screen {
             refresh(i);
             lv_refr_now(nullptr);
         }
+        // Encadré du point d'accès, avec tous les chiffres hexadécimaux de son nom
+        lv_obj_remove_flag(pages_[2], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(pages_[kPages - 1], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(ap_box_, LV_OBJ_FLAG_HIDDEN);
+        label_set(ap_text_, "DémonstrateurESP32-ABCDEF0123456789\nPage de réglage : http://192.168.4.1");
+        lv_refr_now(nullptr);
+        lv_obj_add_flag(ap_box_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(pages_[2], LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(pages_[kPages - 1], LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(pages_[page_], LV_OBJ_FLAG_HIDDEN);
     }
@@ -347,26 +355,45 @@ class SystemScreen : public Screen {
         constexpr int32_t cx = 296, cy = kFieldY0 - 6;
         lv_obj_t *cap = make_label(p, fonts().s14, color::muted(), "Réception (dBm), 2 dernières minutes");
         lv_obj_set_pos(cap, cx + 40, 22);
-        rssi_chart_ = rssi_chart_create(p, cx, cy, kPageW - 16 - cx, kPageH - cy - 4);
+        constexpr int32_t cw = kPageW - 16 - cx, ch = kPageH - cy - 4;
+        rssi_chart_ = rssi_chart_create(p, cx, cy, cw, ch);
+
+        // Point d'accès ouvert : encadré par-dessus la courbe (le nom ne tient pas
+        // dans le champ « Réseau »)
+        constexpr int32_t bw = 440, bh = 124;
+        ap_box_ = make_panel(p, cx + (cw - bw) / 2, cy + (ch - bh) / 2, bw, bh);
+        lv_obj_set_style_border_color(ap_box_, color::accent(), 0);
+        lv_obj_set_style_bg_opa(ap_box_, LV_OPA_COVER, 0);  // la courbe ne transparaît pas
+        lv_obj_t *title = make_label(ap_box_, fonts().s18, color::accent(), LV_SYMBOL_WIFI "  Point d'accès WiFi ouvert");
+        lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 2);
+        ap_text_ = make_label(ap_box_, fonts().s18, color::text(), "");
+        lv_obj_set_style_text_align(ap_text_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(ap_text_, LV_ALIGN_TOP_MID, 0, 36);
+        lv_obj_add_flag(ap_box_, LV_OBJ_FLAG_HIDDEN);
     }
 
     void refresh_wifi() {
         const net::Status st = net::status();
         int level = 0;
         switch (st.state) {
-            case net::State::NoCredentials:
-                label_set(ssid_, "non configuré");
-                label_set(rssi_, "-");
-                break;
             case net::State::Connected:
                 label_set(ssid_, st.ssid);
                 label_printf(rssi_, "%d dBm", st.rssi);
                 level = st.rssi > -55 ? 4 : st.rssi > -67 ? 3 : st.rssi > -75 ? 2 : 1;
                 break;
-            default:
+            case net::State::AccessPoint:
+                label_set(ssid_, st.ssid[0] ? st.ssid : "non configuré");
+                label_set(rssi_, "point d'accès");
+                label_printf(ap_text_, "%s\nPage de réglage : http://%s", st.ap_ssid, st.ip);
+                break;
+            case net::State::Connecting:
                 label_printf(ssid_, "%s…", st.ssid);
                 label_set(rssi_, "connexion");
                 break;
+        }
+        if ((st.state == net::State::AccessPoint) == lv_obj_has_flag(ap_box_, LV_OBJ_FLAG_HIDDEN)) {
+            if (st.state == net::State::AccessPoint) lv_obj_remove_flag(ap_box_, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(ap_box_, LV_OBJ_FLAG_HIDDEN);
         }
         for (int i = 0; i < 4; ++i) {
             lv_obj_set_style_bg_color(signal_[i], i < level ? color::good() : color::border(), 0);
@@ -540,6 +567,8 @@ class SystemScreen : public Screen {
     lv_obj_t *ip_ = nullptr;
     lv_obj_t *mac_ = nullptr;
     lv_obj_t *rssi_chart_ = nullptr;
+    lv_obj_t *ap_box_ = nullptr;   // point d'accès ouvert
+    lv_obj_t *ap_text_ = nullptr;
     lv_obj_t *vsys_ = nullptr;
     lv_obj_t *rtc_ = nullptr;
     lv_obj_t *weather_ = nullptr;
