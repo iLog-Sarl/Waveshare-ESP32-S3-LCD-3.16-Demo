@@ -1,7 +1,8 @@
-// Tableau Météo : une carte par ville ; la suivante glisse toutes les 5 s ou au
-// clic. Une barre bleue en bas montre le temps restant avant la ville suivante.
-// Chaque passage sur le tableau commence par Sierre : les six villes tiennent
-// dans les 30 s après lesquelles, sans action, le tableau suivant s'affiche.
+// Tableau Météo : une carte par ville de config/cities.json ; la suivante glisse
+// toutes les 5 s ou au clic. Une barre bleue en bas montre le temps restant avant
+// la ville suivante. Chaque passage sur le tableau commence par la première ville :
+// six villes tiennent dans les 30 s après lesquelles, sans action, le tableau
+// suivant s'affiche (au-delà, les suivantes se voient au clic ou affichage figé).
 //
 // Deux cartes seulement sont construites : la visible et la suivante. On remplit
 // la seconde avec la ville suivante, puis les deux glissent ensemble vers la
@@ -20,7 +21,7 @@
 namespace ui {
 namespace {
 
-using weather::kCityCount;
+using weather::kMaxCities;
 using weather::kHourlyPoints;
 
 constexpr uint32_t kSlideMs = 520;
@@ -89,13 +90,13 @@ class WeatherScreen : public Screen {
         lv_obj_set_flex_align(dots, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_column(dots, 6, 0);
         lv_obj_align(dots, LV_ALIGN_BOTTOM_LEFT, 250, -12);
-        for (auto &d : city_dots_) {
-            d = make_box(dots);
+        for (size_t i = 0; i < weather::city_count(); ++i) {  // un point par ville de config/cities.json
+            lv_obj_t *d = make_box(dots);
             lv_obj_set_size(d, 8, 8);
             lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
-            lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
             lv_obj_set_style_bg_color(d, lv_color_white(), 0);
-            lv_obj_set_style_opa(d, LV_OPA_40, 0);
+            lv_obj_set_style_bg_opa(d, LV_OPA_40, 0);
+            city_dots_[i] = d;
         }
 
         status_ = make_label(body, fonts().s14, lv_color_hex(0xCBD5E1));
@@ -148,7 +149,7 @@ class WeatherScreen : public Screen {
 
     void next_city() {
         if (sliding_) return;
-        const int next = (city_ + 1) % static_cast<int>(kCityCount);
+        const int next = (city_ + 1) % static_cast<int>(weather::city_count());
         Card &out = cards_[front_];
         Card &in = cards_[1 - front_];
         sliding_ = true;  // avant fill() : la courbe démarre à mi-glissement
@@ -159,7 +160,7 @@ class WeatherScreen : public Screen {
         city_ = next;
         update_dots(true);
         restart_progress();
-        Serial.printf("[ui] ville : %s\n", weather::kCities[city_].name);
+        Serial.printf("[ui] ville : %s\n", weather::city(city_).name);
     }
 
     // Fin de la barre : ville suivante, sauf si le tableau va changer (barre pleine)
@@ -275,7 +276,7 @@ class WeatherScreen : public Screen {
     }
 
     void update_place(Card &c) {
-        const weather::City &city = weather::kCities[c.city_idx];
+        const weather::City &city = weather::city(c.city_idx);
         const weather::CityWeather &w = report_.city[c.city_idx];
         const time_t now = time(nullptr);
         if (w.valid && now > 1700000000) {
@@ -289,7 +290,7 @@ class WeatherScreen : public Screen {
     }
 
     void fill(Card &c, int idx) {
-        const weather::City &city = weather::kCities[idx];
+        const weather::City &city = weather::city(idx);
         const weather::CityWeather &w = report_.city[idx];
         c.city_idx = idx;
         label_set(c.city, city.name);
@@ -394,11 +395,11 @@ class WeatherScreen : public Screen {
     }
 
     void update_dots(bool animate) {
-        for (size_t i = 0; i < kCityCount; ++i) {
+        for (size_t i = 0; i < weather::city_count(); ++i) {
             lv_obj_t *d = city_dots_[i];
             const bool active = static_cast<int>(i) == city_;
             const int32_t w = active ? 24 : 8;
-            lv_obj_set_style_opa(d, active ? LV_OPA_COVER : LV_OPA_40, 0);
+            lv_obj_set_style_bg_opa(d, active ? LV_OPA_COVER : LV_OPA_40, 0);
             if (!animate) {
                 lv_obj_set_width(d, w);
                 continue;
@@ -439,7 +440,7 @@ class WeatherScreen : public Screen {
     int front_ = 0;
     int city_ = 0;
     bool sliding_ = false;
-    lv_obj_t *city_dots_[kCityCount] = {};
+    lv_obj_t *city_dots_[kMaxCities] = {};
     lv_obj_t *status_ = nullptr;
     lv_obj_t *progress_ = nullptr;
     weather::Report report_;

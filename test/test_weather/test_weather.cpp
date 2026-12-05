@@ -1,10 +1,74 @@
-// Météo : codes WMO, points cardinaux, URL Open-Meteo, analyse JSON.
+// Météo : liste des villes (JSON), codes WMO, points cardinaux, URL Open-Meteo,
+// analyse JSON.
+#include <stdio.h>
 #include <string.h>
 #include <unity.h>
+
+#include <string>
 
 #include "weather/weather.h"
 
 using namespace weather;
+
+// Liste de référence, rechargée avant chaque test (setUp)
+static const char kSixCities[] = R"({"cities": [
+  {"name": "Sierre", "country": "Suisse", "lat": 46.2919, "lon": 7.5356},
+  {"name": "Paris", "country": "France", "lat": 48.8566, "lon": 2.3522},
+  {"name": "Londres", "country": "Royaume-Uni", "lat": 51.5072, "lon": -0.1276},
+  {"name": "New York", "country": "États-Unis", "lat": 40.7128, "lon": -74.0060},
+  {"name": "Pékin", "country": "Chine", "lat": 39.9042, "lon": 116.4074},
+  {"name": "Téhéran", "country": "Iran", "lat": 35.6892, "lon": 51.3890}
+]})";
+
+void test_load_cities() {
+    TEST_ASSERT_EQUAL(6, city_count());
+    TEST_ASSERT_EQUAL_STRING("Sierre", city(0).name);
+    TEST_ASSERT_EQUAL_STRING("États-Unis", city(3).country);
+    TEST_ASSERT_EQUAL_FLOAT(116.4074f, city(4).lon);
+    TEST_ASSERT_EQUAL_STRING("Sierre", city(99).name);  // hors liste : première ville
+}
+
+void test_load_cities_keeps_list_on_error() {
+    const char bad[] = "{\"cities\": [";
+    TEST_ASSERT_EQUAL(0, load_cities(bad, sizeof(bad) - 1));
+    const char empty[] = "{\"cities\": []}";
+    TEST_ASSERT_EQUAL(0, load_cities(empty, sizeof(empty) - 1));
+    TEST_ASSERT_EQUAL(6, city_count());  // liste précédente gardée
+}
+
+void test_load_cities_skips_invalid_and_caps() {
+    const char mixed[] = R"({"cities": [
+      {"name": "", "lat": 1, "lon": 1},
+      {"name": "Sans lat", "lon": 1},
+      {"name": "Hors limites", "lat": 95, "lon": 1},
+      {"name": "Ok", "lat": 10, "lon": 20}
+    ]})";
+    TEST_ASSERT_EQUAL(1, load_cities(mixed, sizeof(mixed) - 1));
+    TEST_ASSERT_EQUAL_STRING("Ok", city(0).name);
+    TEST_ASSERT_EQUAL_STRING("", city(0).country);  // pays facultatif
+
+    // Nom trop long (17 « é » = 34 octets) : tronqué à 31 octets au plus, sans couper un « é »
+    const char longname[] = R"({"cities": [{"name": "ééééééééééééééééé", "lat": 0, "lon": 0}]})";
+    TEST_ASSERT_EQUAL(1, load_cities(longname, sizeof(longname) - 1));
+    TEST_ASSERT_EQUAL(30, strlen(city(0).name));
+
+    std::string many = "{\"cities\": [";
+    for (int i = 0; i < 12; ++i) many += std::string(i ? "," : "") + "{\"name\": \"V\", \"lat\": 0, \"lon\": 0}";
+    many += "]}";
+    TEST_ASSERT_EQUAL(kMaxCities, load_cities(many.c_str(), many.size()));
+}
+
+// Le fichier livré (config/cities.json) doit rester lisible
+void test_config_file_loads() {
+    FILE *f = fopen("config/cities.json", "rb");
+    TEST_ASSERT_NOT_NULL_MESSAGE(f, "config/cities.json introuvable (lancer depuis le dossier du projet)");
+    char buf[4096];
+    const size_t n = fread(buf, 1, sizeof(buf), f);
+    fclose(f);
+    TEST_ASSERT_GREATER_THAN(0, load_cities(buf, n));
+    char url[640];
+    TEST_ASSERT_GREATER_THAN(0, build_url(url, sizeof(url)));
+}
 
 void test_describe_known_and_unknown_codes() {
     TEST_ASSERT_EQUAL_STRING("Ciel dégagé", describe(0).text);
@@ -52,7 +116,7 @@ static const char kTwoCities[] = R"([
 ])";
 
 void test_parse_two_cities() {
-    CityWeather out[kCityCount];
+    CityWeather out[kMaxCities];
     TEST_ASSERT_EQUAL(2, parse(kTwoCities, sizeof(kTwoCities) - 1, out));
 
     TEST_ASSERT_TRUE(out[0].valid);
@@ -73,18 +137,22 @@ void test_parse_two_cities() {
 }
 
 void test_parse_rejects_garbage() {
-    CityWeather out[kCityCount];
+    CityWeather out[kMaxCities];
     const char bad[] = "{\"error\":true,\"reason\":\"Parameter";
     TEST_ASSERT_EQUAL(0, parse(bad, sizeof(bad) - 1, out));
     const char err[] = "{\"error\":true,\"reason\":\"Invalid\"}";  // objet d'erreur, pas de « current »
     TEST_ASSERT_EQUAL(0, parse(err, sizeof(err) - 1, out));
 }
 
-void setUp() {}
+void setUp() { load_cities(kSixCities, sizeof(kSixCities) - 1); }
 void tearDown() {}
 
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_load_cities);
+    RUN_TEST(test_load_cities_keeps_list_on_error);
+    RUN_TEST(test_load_cities_skips_invalid_and_caps);
+    RUN_TEST(test_config_file_loads);
     RUN_TEST(test_describe_known_and_unknown_codes);
     RUN_TEST(test_cardinal);
     RUN_TEST(test_url_has_all_cities);

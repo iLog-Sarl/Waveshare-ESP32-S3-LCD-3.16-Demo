@@ -7,23 +7,25 @@
 
 namespace weather {
 
+// Villes suivies : lues au démarrage dans config/cities.json, embarqué dans le
+// firmware à la compilation (voir load_cities()).
 struct City {
-    const char *name;
-    const char *country;
-    float lat;
-    float lon;
+    char name[32] = "";
+    char country[32] = "";
+    float lat = 0;
+    float lon = 0;
 };
 
-constexpr City kCities[] = {
-    {"Sierre", "Suisse", 46.2919f, 7.5356f},
-    {"Paris", "France", 48.8566f, 2.3522f},
-    {"Londres", "Royaume-Uni", 51.5072f, -0.1276f},
-    {"New York", "États-Unis", 40.7128f, -74.0060f},
-    {"Pékin", "Chine", 39.9042f, 116.4074f},
-    {"Téhéran", "Iran", 35.6892f, 51.3890f},
-};
-constexpr size_t kCityCount = sizeof(kCities) / sizeof(kCities[0]);
+constexpr size_t kMaxCities = 8;  // points de l'écran, tableaux, longueur de l'URL
 constexpr size_t kHourlyPoints = 24;
+
+// Lit {"cities": [{"name", "country", "lat", "lon"}, …]}. Une ville sans nom ou
+// aux coordonnées invalides est ignorée ; au-delà de kMaxCities, le reste aussi.
+// Retourne le nombre de villes retenues. 0 : JSON invalide ou sans ville, la liste
+// en place est gardée (au départ : Sierre seule).
+size_t load_cities(const char *json, size_t len);
+size_t city_count();
+const City &city(size_t index);
 
 enum class Icon : uint8_t { Clear, PartlyCloudy, Cloudy, Fog, Drizzle, Rain, Snow, Thunder };
 
@@ -53,7 +55,7 @@ struct CityWeather {
 };
 
 struct Report {
-    CityWeather city[kCityCount];
+    CityWeather city[kMaxCities];
     uint32_t version = 0;       // incrémenté à chaque mise à jour réussie
     int64_t updated_utc = 0;    // heure de la dernière mise à jour
 };
@@ -62,9 +64,9 @@ struct Report {
 // Écrit dans `buf` ; retourne la longueur ou 0 si trop court.
 size_t build_url(char *buf, size_t size);
 
-// Analyse la réponse JSON (tableau d'un objet par ville, dans l'ordre de kCities).
+// Analyse la réponse JSON (tableau d'un objet par ville, dans l'ordre de la liste).
 // Retourne le nombre de villes lues.
-size_t parse(const char *json, size_t len, CityWeather out[kCityCount]);
+size_t parse(const char *json, size_t len, CityWeather out[kMaxCities]);
 
 // Point cardinal (N, NE, E…) pour une direction en degrés
 const char *cardinal(float degrees);

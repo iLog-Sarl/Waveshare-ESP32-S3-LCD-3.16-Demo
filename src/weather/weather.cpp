@@ -41,12 +41,63 @@ Condition describe(int code) {
     }
 }
 
+namespace {
+
+City s_cities[kMaxCities] = {[] {
+    City c;  // liste de départ, si config/cities.json n'est pas lisible
+    strcpy(c.name, "Sierre");
+    strcpy(c.country, "Suisse");
+    c.lat = 46.2919f;
+    c.lon = 7.5356f;
+    return c;
+}()};
+size_t s_city_count = 1;
+
+// Copie tronquée à size - 1 octets, sans couper un caractère UTF-8 en deux
+void copy_text(char *dst, size_t size, const char *src) {
+    snprintf(dst, size, "%s", src ? src : "");
+    size_t n = strlen(dst);
+    if (src && src[n] != '\0') {
+        while (n > 0 && (static_cast<unsigned char>(src[n]) & 0xC0) == 0x80) --n;
+        dst[n] = '\0';
+    }
+}
+
+}  // namespace
+
+size_t load_cities(const char *json, size_t len) {
+    JsonDocument doc;
+    if (deserializeJson(doc, json, len)) return 0;
+    City loaded[kMaxCities];
+    size_t n = 0;
+    for (JsonObjectConst c : doc["cities"].as<JsonArrayConst>()) {
+        if (n >= kMaxCities) break;
+        const char *name = c["name"];
+        if (!name || !*name || !c["lat"].is<float>() || !c["lon"].is<float>()) continue;
+        const float lat = c["lat"], lon = c["lon"];
+        if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
+        copy_text(loaded[n].name, sizeof(loaded[n].name), name);
+        copy_text(loaded[n].country, sizeof(loaded[n].country), c["country"]);
+        loaded[n].lat = lat;
+        loaded[n].lon = lon;
+        ++n;
+    }
+    if (n == 0) return 0;
+    for (size_t i = 0; i < n; ++i) s_cities[i] = loaded[i];
+    s_city_count = n;
+    return n;
+}
+
+size_t city_count() { return s_city_count; }
+
+const City &city(size_t index) { return s_cities[index < s_city_count ? index : 0]; }
+
 size_t build_url(char *buf, size_t size) {
     char lat[96] = "", lon[96] = "";
     size_t pl = 0, po = 0;
-    for (size_t i = 0; i < kCityCount; ++i) {
-        pl += snprintf(lat + pl, sizeof(lat) - pl, "%s%.4f", i ? "," : "", kCities[i].lat);
-        po += snprintf(lon + po, sizeof(lon) - po, "%s%.4f", i ? "," : "", kCities[i].lon);
+    for (size_t i = 0; i < s_city_count; ++i) {
+        pl += snprintf(lat + pl, sizeof(lat) - pl, "%s%.4f", i ? "," : "", s_cities[i].lat);
+        po += snprintf(lon + po, sizeof(lon) - po, "%s%.4f", i ? "," : "", s_cities[i].lon);
     }
     const int n = snprintf(buf, size,
         "https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s"
@@ -91,7 +142,7 @@ bool parse_one(JsonObjectConst o, CityWeather &w) {
 
 }  // namespace
 
-size_t parse(const char *json, size_t len, CityWeather out[kCityCount]) {
+size_t parse(const char *json, size_t len, CityWeather out[kMaxCities]) {
     // Filtre : on ne garde que les champs utiles (économise la mémoire)
     JsonDocument filter;
     JsonObject f = filter[0].to<JsonObject>();
@@ -109,7 +160,7 @@ size_t parse(const char *json, size_t len, CityWeather out[kCityCount]) {
     size_t count = 0;
     if (doc.is<JsonArrayConst>()) {
         JsonArrayConst arr = doc.as<JsonArrayConst>();
-        for (size_t i = 0; i < kCityCount && i < arr.size(); ++i) {
+        for (size_t i = 0; i < s_city_count && i < arr.size(); ++i) {
             if (parse_one(arr[i], out[i])) ++count;
         }
     } else if (doc.is<JsonObjectConst>()) {  // une seule ville : objet au lieu d'un tableau

@@ -79,11 +79,11 @@ bool fetch_weather() {
     bool ok = false;
     if (code == HTTP_CODE_OK) {
         const String body = http.getString();
-        auto *fresh = new weather::CityWeather[weather::kCityCount];
+        auto *fresh = new weather::CityWeather[weather::kMaxCities];
         const size_t n = weather::parse(body.c_str(), body.length(), fresh);
         if (n > 0) {
             xSemaphoreTake(s_weather_mutex, portMAX_DELAY);
-            for (size_t i = 0; i < weather::kCityCount; ++i) {
+            for (size_t i = 0; i < weather::city_count(); ++i) {
                 if (fresh[i].valid) s_report.city[i] = fresh[i];
             }
             s_report.updated_utc = time(nullptr);

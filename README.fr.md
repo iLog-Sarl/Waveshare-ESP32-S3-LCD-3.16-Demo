@@ -29,13 +29,15 @@ bord droit de l'écran, descend pendant ces 30 s et remonte à chaque action sur
 Affichage figé : le trait disparaît et les barres de temps restent vides ; les valeurs
 continuent d'être mises à jour, et clic / double clic fonctionnent toujours.
 
-1. **Météo du monde** : Sierre, Paris, Londres, New York, Pékin, Téhéran.
+1. **Météo du monde** : Sierre, Paris, Londres, New York, Pékin, Téhéran ; la liste se
+   change dans [config/cities.json](config/cities.json) (voir
+   [Villes de la météo](#villes-de-la-météo)).
    Une carte par ville : pictogramme **animé** dessiné en primitives LVGL (soleil qui
    tourne, nuages qui dérivent, pluie, neige, éclairs, brouillard, lune et étoiles la nuit),
    fond en dégradé selon le temps, température, ressenti, min/max, heure locale de la
    ville, humidité, vent avec flèche orientée, pression, courbe des 24 prochaines heures.
    **Ville suivante toutes les 5 s ou au clic, en glissant** (une barre bleue en bas montre
-   le temps restant) ; chaque passage commence par Sierre. Données Open-Meteo (sans clé),
+   le temps restant) ; chaque passage commence par la première ville. Données Open-Meteo (sans clé),
    toutes les 10 min.
 2. **Accélération & gyroscope** (QMI8658, 100 Hz) :
    - trièdre X/Y/Z en perspective dont chaque axe **s'allonge proportionnellement à
@@ -84,6 +86,38 @@ repos\Arduino\libraries>  git clone https://github.com/iLog-Sarl/WsLcd316Display
 La compilation se fait dans `%USERPROFILE%\pio-build\DemoLCD316` (`workspace_dir`) :
 l'éditeur de liens xtensa échoue sur le chemin du projet, qui contient un accent (« Démos »).
 
+## Villes de la météo
+
+La liste est dans **[config/cities.json](config/cities.json)** :
+
+```json
+{
+  "cities": [
+    { "name": "Sierre",   "country": "Suisse",      "lat": 46.2919, "lon":   7.5356 },
+    { "name": "Paris",    "country": "France",      "lat": 48.8566, "lon":   2.3522 },
+    …
+  ]
+}
+```
+
+- `name` : nom affiché (obligatoire) ; `country` : pays, affiché sous le nom
+  (facultatif) ; `lat` / `lon` : coordonnées en degrés décimaux (nord et est positifs),
+  envoyées à Open-Meteo, qui en déduit aussi le fuseau horaire de la ville.
+- Les villes s'affichent dans l'ordre du fichier ; la première ouvre chaque passage sur
+  le tableau.
+- 8 villes au plus (les suivantes sont ignorées). Nom et pays de 31 octets au plus (une
+  lettre accentuée en compte 2), sinon ils sont tronqués ; des noms courts tiennent mieux
+  sur la carte.
+- À 5 s par ville, 6 villes remplissent les 30 s du tableau ; au-delà, les suivantes se
+  voient au clic ou en figeant l'affichage (appui long).
+- Le fichier est **embarqué dans le firmware à la compilation**
+  (`board_build.embed_txtfiles` dans `platformio.ini`) : après une modification, téléverser
+  à nouveau. Au démarrage, le journal série liste les villes lues
+  (`[meteo] 6 ville(s) lue(s) dans config/cities.json : Sierre, Paris, …`). Une ville sans
+  nom ou aux coordonnées invalides est ignorée ; si le fichier est illisible, le tableau
+  n'affiche que Sierre et le journal le signale (`[meteo] ERREUR`).
+- `pio test -e native` vérifie aussi que le fichier livré se lit.
+
 ## Configuration PlatformIO
 
 - Plateforme **pioarduino 55.03.311** (le registre officiel `espressif32` reste au core 2.x).
@@ -104,9 +138,10 @@ src/
   input/button_reader.*   lecture du bouton dans sa tâche (5 ms), file d'événements
   sensors/sensors.*       tâche I2C : QMI8658 à 100 Hz, PCF85063
   net/network.*           tâche réseau : Wi-Fi, NTP → RTC, relevés Open-Meteo
-  weather/weather.*       villes, codes WMO, analyse JSON (testable sur PC)
+  weather/weather.*       lecture de la liste des villes, codes WMO, analyse JSON (testable sur PC)
   ui/                     thème, pictogrammes animés, les trois tableaux
   fonts/                  police Montserrat embarquée (générée)
+config/cities.json        villes de la météo (embarqué dans le firmware)
 assets/fonts/             Montserrat-Medium.ttf + licence OFL
 tools/ttf_to_c.py         régénère src/fonts/font_montserrat_ttf.c
 test/                     tests Unity sur PC : pio test -e native
@@ -134,7 +169,7 @@ test/                     tests Unity sur PC : pio test -e native
   direct depuis la PSRAM), l'image saute en permanence : la PSRAM ne suit pas.
   Détail des essais et méthode pour une autre dalle : README de WsLcd316Display.
 - **Journal et commandes série** (115200 bauds) : cause du dernier redémarrage (`[boot]`),
-  mémoire et occupation de la réserve LVGL chaque minute (`[mem]`), Wi-Fi, heure et météo
+  villes lues dans `config/cities.json` (`[meteo]`), mémoire et occupation de la réserve LVGL chaque minute (`[mem]`), Wi-Fi, heure et météo
   (`[net]`), changements de tableau, ville, page et affichage figé (`[ui]`). Commandes : `n` tableau suivant, `c` clic,
   `l` appui long (fige / relance), `f` moniteur de performances LVGL (images/s, charge CPU), `m` mémoire,
   `b` cause du dernier redémarrage, `d` toutes les 2 s : latence des interruptions du cœur 1

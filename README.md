@@ -30,13 +30,14 @@ shrinks during those 30 s and grows back on every button action. When the displa
 frozen, the line disappears and the progress bars stay empty; values keep updating, and
 click / double click still work.
 
-1. **World weather**: Sierre, Paris, London, New York, Beijing, Tehran.
+1. **World weather**: Sierre, Paris, London, New York, Beijing, Tehran; the list is
+   edited in [config/cities.json](config/cities.json) (see [Weather cities](#weather-cities)).
    One card per city: **animated** icon drawn with LVGL primitives (spinning sun, drifting
    clouds, rain, snow, lightning, fog, moon and stars at night), gradient background
    matching the weather, temperature, feels-like, min/max, the city's local time, humidity,
    wind with a direction arrow, pressure, and a chart of the next 24 hours.
    **Next city every 5 s or on click, with a slide** (a blue bar at the bottom shows the time
-   left); every visit starts with Sierre. Data from Open-Meteo (no API key), every 10 min.
+   left); every visit starts with the first city. Data from Open-Meteo (no API key), every 10 min.
 2. **Acceleration & gyroscope** (QMI8658, 100 Hz):
    - X/Y/Z axes in perspective, each **growing in proportion to the acceleration** (± 1 g
      marks), plus the resultant in white;
@@ -84,6 +85,36 @@ repos\Arduino\libraries>  git clone https://github.com/iLog-Sarl/WsLcd316Display
 The build runs in `%USERPROFILE%\pio-build\DemoLCD316` (`workspace_dir`): the xtensa linker
 fails on the project path, which contains an accented character (« Démos »).
 
+## Weather cities
+
+The list lives in **[config/cities.json](config/cities.json)**:
+
+```json
+{
+  "cities": [
+    { "name": "Sierre",   "country": "Suisse",      "lat": 46.2919, "lon":   7.5356 },
+    { "name": "Paris",    "country": "France",      "lat": 48.8566, "lon":   2.3522 },
+    …
+  ]
+}
+```
+
+- `name`: name shown on screen (required); `country`: shown under the name (optional);
+  `lat` / `lon`: decimal degrees (north and east positive), sent to Open-Meteo, which also
+  derives the city's time zone from them.
+- Cities are shown in file order; the first one opens every visit to the screen.
+- At most 8 cities (the rest are ignored). Name and country up to 31 bytes each (an
+  accented letter counts as 2), otherwise they are truncated; short names fit the card
+  better.
+- At 5 s per city, 6 cities fill the screen's 30 s; beyond that, the next ones are reached
+  by clicking or by freezing the display (long press).
+- The file is **embedded in the firmware at build time** (`board_build.embed_txtfiles` in
+  `platformio.ini`): upload again after editing it. At startup the serial log lists the
+  cities read (`[meteo] 6 ville(s) lue(s) dans config/cities.json : Sierre, Paris, …`).
+  A city with no name or invalid coordinates is skipped; if the file cannot be read, the
+  screen shows Sierre only and the log says so (`[meteo] ERREUR`).
+- `pio test -e native` also checks that the shipped file loads.
+
 ## PlatformIO configuration
 
 - Platform **pioarduino 55.03.311** (the official `espressif32` registry is still on core 2.x).
@@ -104,9 +135,10 @@ src/
   input/button_reader.*   button sampled in its own task (5 ms), event queue
   sensors/sensors.*       I2C task: QMI8658 at 100 Hz, PCF85063
   net/network.*           network task: Wi-Fi, NTP → RTC, Open-Meteo requests
-  weather/weather.*       cities, WMO codes, JSON parsing (testable on PC)
+  weather/weather.*       city list loading, WMO codes, JSON parsing (testable on PC)
   ui/                     theme, animated icons, the three screens
   fonts/                  embedded Montserrat font (generated)
+config/cities.json        weather cities (embedded in the firmware)
 assets/fonts/             Montserrat-Medium.ttf + OFL license
 tools/ttf_to_c.py         regenerates src/fonts/font_montserrat_ttf.c
 test/                     Unity tests on PC: pio test -e native
@@ -133,7 +165,8 @@ test/                     Unity tests on PC: pio test -e native
   0.2 ms (image jumping on animated screens). Without bounce buffers (direct DMA from
   PSRAM) the image jumps all the time: the PSRAM cannot keep up.
   Test details and the method for another panel: WsLcd316Display README.
-- **Log and serial commands** (115200 baud): last reset reason (`[boot]`), memory and LVGL
+- **Log and serial commands** (115200 baud): last reset reason (`[boot]`), cities read from
+  `config/cities.json` (`[meteo]`), memory and LVGL
   pool usage every minute (`[mem]`), Wi-Fi, time and weather (`[net]`), screen, city and
   page changes and display freeze (`[ui]`). Commands: `n` next screen, `c` click,
   `l` long press (freeze / resume), `f` LVGL performance monitor (frames/s, CPU load),

@@ -1,22 +1,40 @@
 // Démonstrateur graphique — Waveshare ESP32-S3-LCD-3.16 (820×320 en paysage)
 //
 // Trois tableaux, un seul bouton (BOOT) :
-//   clic        → action du tableau (Météo : ville suivante, en glissant)
+//   clic        → action du tableau (Météo : ville suivante, Système : page suivante)
 //   double clic → tableau suivant (Météo → Mouvement → Système)
-//   appui long  → luminosité
+//   appui long  → fige l'affichage / relance le défilement
 //
 // Tâches : LVGL (cœur 1), capteurs I2C (cœur 0, 100 Hz), réseau (cœur 0).
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
+#include <string.h>
 
 #include <WsLcd316Display.h>
 #include "input/button_reader.h"
 #include "net/network.h"
 #include "sensors/sensors.h"
 #include "ui/ui.h"
+#include "weather/weather.h"
+
+// Liste des villes : config/cities.json, embarqué par board_build.embed_txtfiles
+// (platformio.ini) ; le texte est terminé par un zéro.
+extern const char cities_json_start[] asm("_binary_config_cities_json_start");
 
 namespace {
+
+void load_cities() {
+    const size_t n = weather::load_cities(cities_json_start, strlen(cities_json_start));
+    if (n == 0) {
+        Serial.printf("[meteo] ERREUR : config/cities.json illisible ou sans ville : %s seule\n",
+                      weather::city(0).name);
+        return;
+    }
+    Serial.printf("[meteo] %u ville(s) lue(s) dans config/cities.json :", static_cast<unsigned>(n));
+    for (size_t i = 0; i < n; ++i) Serial.printf("%s %s", i ? "," : "", weather::city(i).name);
+    Serial.println();
+}
 
 void print_memory(const char *when) {
     // La réserve LVGL (2 Mo) est prise d'un bloc en PSRAM : son occupation se lit à part
@@ -74,6 +92,8 @@ void setup() {
     delay(200);
     Serial.println("\n=== Démonstrateur Waveshare ESP32-S3-LCD-3.16 ===");
     Serial.printf("[boot] cause du redémarrage : %s\n", reset_reason());
+
+    load_cities();  // avant le réseau (requête météo) et l'interface (une carte par ville)
 
     ws316::display::backlight_init(0);  // éteint tant que la première image n'est pas prête
     const bool display_ok = ws316::display::lvgl_port_init();
