@@ -66,7 +66,7 @@ click / double click still work.
 2. Copy `include/secrets.example.h` to `include/secrets.h` and put your Wi-Fi SSID and
    password in it, plus the recovery access point password (`WIFI_AP_PASSWORD`). Without
    this file the board opens its access point at once and the network is entered on its
-   page (see [Wi-Fi recovery access point](#wi-fi-recovery-access-point)).
+   page (see [Wi-Fi recovery access point](#wi-fi-saved-networks-and-recovery-access-point)).
 3. Connect the board over USB-C, then **Upload** (PlatformIO toolbar) or:
    ```
    pio run -t upload
@@ -117,34 +117,50 @@ The list lives in **[config/cities.json](config/cities.json)**:
   screen shows Sierre only and the log says so (`[meteo] ERREUR`).
 - `pio test -e native` also checks that the shipped file loads.
 
-## Wi-Fi recovery access point
+## Wi-Fi: saved networks and recovery access point
 
-The **known network** is the one entered on the access point's page (kept in non-volatile
-memory), otherwise the one in `include/secrets.h`.
+**Saved networks**: the board keeps in permanent memory (NVS) every network entered on
+the access point's page, up to 8, plus the one in `include/secrets.h`.
 
-- **Network missing for 5 min** (at startup or after a loss): the board opens an access
-  point **`DémonstrateurESP32-XXXX`**, where `XXXX` are the last 4 digits of the MAC
-  address (shown on the Wi-Fi page of the System screen). Password: `WIFI_AP_PASSWORD` in
-  `include/secrets.h` ("demonstrateur" without that file). With no known network at all,
-  the access point opens at once.
-- **Retest every minute**: the board scans the channels (~2 s); if the known network is
-  visible, it connects and closes the access point.
+- The **default network** is tried first, at startup and after a loss.
+- If it does not connect (15 s, with up to 2 retries: the router sometimes refuses the
+  first authentication of a weak signal), the board scans the channels (~4 s) and tries
+  **the other saved networks that are visible**, in list order. Then it starts again.
+- A network **connected for more than a minute becomes the default network**: it is the
+  one tried first at the next connection. The list is written to flash only when it
+  changes (see below).
+- Beyond 8 networks, the one least recently used as default is forgotten.
+
+**Recovery access point**:
+
+- **No saved network reachable for 5 min** (at startup or after a loss): the board opens
+  an access point **`DémonstrateurESP32-XXXX`**, where `XXXX` are the last 4 digits of
+  the MAC address (shown on the Wi-Fi page of the System screen). Password:
+  `WIFI_AP_PASSWORD` in `include/secrets.h` ("demonstrateur" without that file). With no
+  saved network at all, the access point opens at once.
+- **Retest every minute**: the board scans the channels, tries the saved networks that
+  are visible, and closes the access point as soon as one connects.
 - **Settings page**: join the access point with a phone; the page opens by itself
-  (captive portal), otherwise go to **http://192.168.4.1**. It lists the networks seen in
-  the last scan; enter the network name and its password (empty for an open network). The
-  board tries the network **before** saving it: if the connection works, it saves it and
-  restarts; otherwise the access point stays open and the page shows the error (network
-  not found, password refused).
+  (captive portal), otherwise go to **http://192.168.4.1**. It shows the saved networks
+  and suggests those seen in the last scan; enter the network name and its password
+  (empty for an open network). The board tries the network **before** saving it: if the
+  connection works, it adds it as the default network and restarts; otherwise the access
+  point stays open and the page shows the error (network not found, password refused).
+  Entering a saved network again replaces its password.
 - While the page is in use (opened or submitted), the retest waits 2 min: a connection
   attempt moves the radio to another channel and would cut off the phone mid-entry.
 - On screen: header Wi-Fi icon in blue, a message when the access point opens, and a box
   with its name and the page address on the Wi-Fi page of the System screen.
-- Why restart after saving: a flash write disables the cache and the interrupt feeding
-  the display waits (shifted image, see Technical choices). The network is the only thing
-  written to flash, right before the restart.
 - To try it without switching off your router: serial command `a` (access point at once).
-  If the known network is there, the retest finds it a minute later, or 2 min after the
+  If a saved network is there, the retest finds it a minute later, or 2 min after the
   page was last used.
+
+**Flash writes**: a write disables the cache and the interrupt feeding the display waits
+(see Technical choices). The list is therefore written only when it changes: a network
+entered on the page (the board restarts right after), or another network becoming the
+default. Measured on the board around a write: up to 1.7 ms between two display
+interrupts, for a 1.13 ms budget (0.8 to 1 ms usually): a brief image glitch is possible
+at that moment, which stays rare.
 
 ## PlatformIO configuration
 
@@ -167,6 +183,7 @@ src/
   sensors/sensors.*       I2C task: QMI8658 at 100 Hz, PCF85063
   net/network.*           network task: Wi-Fi, NTP → RTC, Open-Meteo requests, access point
   net/wifi_recovery.*     recovery access point timing (testable on PC)
+  net/wifi_store.*        saved networks: order, default network, JSON (testable on PC)
   net/portal_page.*       access point settings page (testable on PC)
   weather/weather.*       city list loading, WMO codes, JSON parsing (testable on PC)
   ui/                     theme, animated icons, the three screens

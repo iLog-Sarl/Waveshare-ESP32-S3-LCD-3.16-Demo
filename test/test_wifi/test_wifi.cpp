@@ -1,4 +1,5 @@
-// WiFi : délais du mode de récupération, nom du point d'accès, page de réglage.
+// WiFi : délais du mode de récupération, nom du point d'accès, page de réglage,
+// réseaux enregistrés.
 #include <string.h>
 #include <unity.h>
 
@@ -6,6 +7,7 @@
 
 #include "net/portal_page.h"
 #include "net/wifi_recovery.h"
+#include "net/wifi_store.h"
 
 using net::Recovery;
 using Action = net::Recovery::Action;
@@ -103,7 +105,7 @@ void test_check_credentials() {
 void test_form_page_escapes_and_lists_networks() {
     net::portal::FormInfo info;
     info.device = "DémonstrateurESP32-0AF3";
-    info.known_ssid = "Chez \"moi\" <&>";
+    info.known = {"Chez \"moi\" <&>", "Bureau"};
     info.message = "Connexion à « X » impossible : réseau introuvable.";
     info.message_is_error = true;
     info.visible = {"Voisin", "Bureau"};
@@ -114,6 +116,80 @@ void test_form_page_escapes_and_lists_networks() {
     TEST_ASSERT_NOT_NULL(strstr(page.c_str(), "class=\"err\""));
     TEST_ASSERT_NOT_NULL(strstr(page.c_str(), "name=\"password\""));
     TEST_ASSERT_NOT_NULL(strstr(page.c_str(), "action=\"/save\""));
+    TEST_ASSERT_NOT_NULL(strstr(page.c_str(), "&lt;&amp;&gt;</b> (par défaut), <b>Bureau</b>"));
+    TEST_ASSERT_NOT_NULL(strstr(page.c_str(), "value=\"Chez &quot;moi&quot; &lt;&amp;&gt;\""));  // pré-rempli
+}
+
+// ---------- Réseaux enregistrés ----------
+
+void test_store_put_first_orders_and_replaces() {
+    net::NetworkList l;
+    TEST_ASSERT_TRUE(l.put_first("A", "pa"));
+    TEST_ASSERT_TRUE(l.put_first("B", "pb"));
+    TEST_ASSERT_TRUE(l.put_first("C", "pc"));
+    TEST_ASSERT_EQUAL_STRING("C", l.all()[0].ssid.c_str());  // le dernier mis en tête = par défaut
+    TEST_ASSERT_TRUE(l.put_first("A", "pa2"));                // A revient en tête, nouveau mot de passe
+    TEST_ASSERT_EQUAL(3, l.all().size());
+    TEST_ASSERT_EQUAL_STRING("A", l.all()[0].ssid.c_str());
+    TEST_ASSERT_EQUAL_STRING("pa2", l.all()[0].pass.c_str());
+    TEST_ASSERT_EQUAL_STRING("C", l.all()[1].ssid.c_str());
+    TEST_ASSERT_FALSE(l.put_first("A", "pa2"));               // déjà par défaut : rien ne change
+}
+
+void test_store_keeps_at_most_eight() {
+    net::NetworkList l;
+    for (int i = 0; i < 10; ++i) l.put_first("N" + std::to_string(i), "motdepasse");
+    TEST_ASSERT_EQUAL(net::kMaxNetworks, l.all().size());
+    TEST_ASSERT_EQUAL_STRING("N9", l.all()[0].ssid.c_str());
+    TEST_ASSERT_EQUAL(-1, l.index_of("N0"));  // le moins récent est oublié
+    TEST_ASSERT_EQUAL(-1, l.index_of("N1"));
+}
+
+void test_store_add_last_only_if_absent() {
+    net::NetworkList l;
+    l.put_first("A", "pa");
+    l.add_last("S", "ps");
+    l.add_last("A", "autre");
+    l.add_last("", "x");
+    TEST_ASSERT_EQUAL(2, l.all().size());
+    TEST_ASSERT_EQUAL_STRING("pa", l.find("A")->pass.c_str());
+    TEST_ASSERT_EQUAL_STRING("S", l.all()[1].ssid.c_str());
+    TEST_ASSERT_NULL(l.find("Z"));
+}
+
+void test_store_candidates_follow_priority_not_signal() {
+    net::NetworkList l;
+    l.put_first("C", "");
+    l.put_first("B", "");
+    l.put_first("A", "");  // ordre : A (par défaut), B, C
+    const std::vector<std::string> visible = {"C", "Voisin", "B"};  // du plus fort au plus faible
+    const std::vector<size_t> c = l.candidates(visible);
+    TEST_ASSERT_EQUAL(2, c.size());
+    TEST_ASSERT_EQUAL(1, c[0]);  // B avant C : priorité de la liste, pas force du signal
+    TEST_ASSERT_EQUAL(2, c[1]);
+    TEST_ASSERT_EQUAL(0, l.candidates({"Voisin"}).size());
+}
+
+void test_store_json_round_trip() {
+    net::NetworkList l;
+    l.put_first("Ouvert", "");
+    l.put_first("Chez \"moi\" é", "mot de passe");
+    const std::string json = l.to_json();
+    net::NetworkList m;
+    TEST_ASSERT_TRUE(m.from_json(json.c_str(), json.size()));
+    TEST_ASSERT_EQUAL(2, m.all().size());
+    TEST_ASSERT_EQUAL_STRING("Chez \"moi\" é", m.all()[0].ssid.c_str());
+    TEST_ASSERT_EQUAL_STRING("mot de passe", m.all()[0].pass.c_str());
+    TEST_ASSERT_EQUAL_STRING("", m.all()[1].pass.c_str());
+    TEST_ASSERT_EQUAL_STRING(json.c_str(), m.to_json().c_str());
+
+    const char bad[] = "{\"nets\": [";
+    TEST_ASSERT_FALSE(m.from_json(bad, sizeof(bad) - 1));
+    TEST_ASSERT_TRUE(m.empty());
+    const char dup[] = R"({"nets":[{"s":"A","p":"1"},{"s":""},{"s":"A","p":"2"},{"s":"B"}]})";
+    TEST_ASSERT_TRUE(m.from_json(dup, sizeof(dup) - 1));
+    TEST_ASSERT_EQUAL(2, m.all().size());
+    TEST_ASSERT_EQUAL_STRING("1", m.find("A")->pass.c_str());
 }
 
 void test_connecting_page_escapes() {
@@ -138,5 +214,10 @@ int main(int, char **) {
     RUN_TEST(test_check_credentials);
     RUN_TEST(test_form_page_escapes_and_lists_networks);
     RUN_TEST(test_connecting_page_escapes);
+    RUN_TEST(test_store_put_first_orders_and_replaces);
+    RUN_TEST(test_store_keeps_at_most_eight);
+    RUN_TEST(test_store_add_last_only_if_absent);
+    RUN_TEST(test_store_candidates_follow_priority_not_signal);
+    RUN_TEST(test_store_json_round_trip);
     return UNITY_END();
 }

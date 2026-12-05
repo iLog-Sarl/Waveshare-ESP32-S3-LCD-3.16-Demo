@@ -67,7 +67,7 @@ continuent d'être mises à jour, et clic / double clic fonctionnent toujours.
 2. Copier `include/secrets.example.h` en `include/secrets.h` et y mettre le SSID et le
    mot de passe Wi-Fi, ainsi que le mot de passe du point d'accès de récupération
    (`WIFI_AP_PASSWORD`). Sans ce fichier, la carte ouvre tout de suite son point d'accès
-   et le réseau se saisit sur sa page (voir [WiFi : point d'accès de récupération](#wifi--point-daccès-de-récupération)).
+   et le réseau se saisit sur sa page (voir [WiFi : point d'accès de récupération](#wifi--réseaux-enregistrés-et-point-daccès-de-récupération)).
 3. Brancher la carte en USB-C, puis **Upload** (barre PlatformIO) ou :
    ```
    pio run -t upload
@@ -120,34 +120,52 @@ La liste est dans **[config/cities.json](config/cities.json)** :
   n'affiche que Sierre et le journal le signale (`[meteo] ERREUR`).
 - `pio test -e native` vérifie aussi que le fichier livré se lit.
 
-## WiFi : point d'accès de récupération
+## WiFi : réseaux enregistrés et point d'accès de récupération
 
-Le **réseau connu** est celui saisi sur la page du point d'accès (gardé en mémoire
-non volatile), sinon celui de `include/secrets.h`.
+**Réseaux enregistrés** : la carte garde en mémoire permanente (NVS) tous les réseaux
+saisis sur la page du point d'accès, jusqu'à 8, plus celui de `include/secrets.h`.
 
-- **Réseau absent depuis 5 min** (au démarrage ou après une perte) : la carte ouvre un
-  point d'accès **`DémonstrateurESP32-XXXX`**, où `XXXX` sont les 4 derniers chiffres
-  de l'adresse MAC (affichée sur la page Wi-Fi du tableau Système). Mot de passe :
-  `WIFI_AP_PASSWORD` dans `include/secrets.h` (« demonstrateur » sans ce fichier).
-  Sans réseau connu du tout, le point d'accès s'ouvre tout de suite.
-- **Retest chaque minute** : la carte balaye les canaux (~2 s) ; si le réseau connu est
-  visible, elle s'y connecte et ferme le point d'accès.
+- Le **réseau par défaut** est essayé d'abord, au démarrage comme après une perte.
+- S'il ne se connecte pas (15 s, avec jusqu'à 2 relances : le routeur refuse parfois la
+  première authentification d'un signal faible), la carte balaye les canaux (~4 s) et
+  essaie **les autres réseaux enregistrés visibles**, dans l'ordre de la liste. Puis elle
+  recommence.
+- Un réseau **connecté depuis plus d'une minute devient le réseau par défaut** : c'est
+  lui qui sera essayé en premier à la prochaine connexion. La liste n'est écrite en flash
+  que si elle change (voir plus bas).
+- Au-delà de 8 réseaux, le moins récemment utilisé comme réseau par défaut est oublié.
+
+**Point d'accès de récupération** :
+
+- **Aucun réseau enregistré joignable depuis 5 min** (au démarrage ou après une perte) :
+  la carte ouvre un point d'accès **`DémonstrateurESP32-XXXX`**, où `XXXX` sont les
+  4 derniers chiffres de l'adresse MAC (affichée sur la page Wi-Fi du tableau Système).
+  Mot de passe : `WIFI_AP_PASSWORD` dans `include/secrets.h` (« demonstrateur » sans ce
+  fichier). Sans aucun réseau enregistré, le point d'accès s'ouvre tout de suite.
+- **Retest chaque minute** : la carte balaye les canaux ; elle essaie les réseaux
+  enregistrés visibles et ferme le point d'accès dès que l'un d'eux se connecte.
 - **Page de réglage** : se connecter au point d'accès avec un téléphone ; la page s'ouvre
-  d'elle-même (portail captif), sinon aller sur **http://192.168.4.1**. Elle propose les
-  réseaux vus au dernier balayage ; saisir le nom du réseau et son mot de passe (vide
-  pour un réseau ouvert). La carte essaie le réseau **avant** de l'enregistrer : si la
-  connexion réussit, elle l'enregistre et redémarre ; sinon le point d'accès reste ouvert
-  et la page indique l'erreur (réseau introuvable, mot de passe refusé).
+  d'elle-même (portail captif), sinon aller sur **http://192.168.4.1**. Elle liste les
+  réseaux enregistrés et propose ceux vus au dernier balayage ; saisir le nom du réseau
+  et son mot de passe (vide pour un réseau ouvert). La carte essaie le réseau **avant**
+  de l'enregistrer : si la connexion réussit, elle l'ajoute comme réseau par défaut et
+  redémarre ; sinon le point d'accès reste ouvert et la page indique l'erreur (réseau
+  introuvable, mot de passe refusé). Saisir un réseau déjà enregistré remplace son mot de
+  passe.
 - Tant que la page sert (ouverte ou envoyée), le retest attend 2 min : un essai de
   connexion fait changer de canal la radio et couperait le téléphone en pleine saisie.
 - À l'écran : icône Wi-Fi de l'en-tête en bleu, message à l'ouverture, encadré avec le
   nom du point d'accès et l'adresse de la page sur la page Wi-Fi du tableau Système.
-- Pourquoi redémarrer après l'enregistrement : l'écriture en flash coupe le cache, et
-  l'interruption qui alimente l'écran attend (image décalée, voir Choix techniques). Le
-  réseau est la seule chose écrite en flash, juste avant le redémarrage.
 - Pour essayer sans couper son routeur : commande série `a` (point d'accès tout de
-  suite). Si le réseau connu est là, le retest le retrouve à la minute suivante, ou 2 min
-  après la dernière utilisation de la page.
+  suite). Si un réseau enregistré est là, le retest le retrouve à la minute suivante, ou
+  2 min après la dernière utilisation de la page.
+
+**Écritures en flash** : une écriture coupe le cache, et l'interruption qui alimente
+l'écran attend (voir Choix techniques). La liste n'est donc écrite que lorsqu'elle change :
+un réseau saisi sur la page (la carte redémarre juste après), ou un autre réseau qui
+devient celui par défaut. Mesuré sur la carte autour d'une écriture : jusqu'à 1,7 ms entre
+deux interruptions de l'écran, pour un budget de 1,13 ms (0,8 à 1 ms d'habitude) : un bref
+défaut d'image est possible à ce moment, qui reste rare.
 
 ## Configuration PlatformIO
 
@@ -170,6 +188,7 @@ src/
   sensors/sensors.*       tâche I2C : QMI8658 à 100 Hz, PCF85063
   net/network.*           tâche réseau : Wi-Fi, NTP → RTC, relevés Open-Meteo, point d'accès
   net/wifi_recovery.*     délais du point d'accès de récupération (testable sur PC)
+  net/wifi_store.*        réseaux enregistrés : ordre, réseau par défaut, JSON (testable sur PC)
   net/portal_page.*       page de réglage du point d'accès (testable sur PC)
   weather/weather.*       lecture de la liste des villes, codes WMO, analyse JSON (testable sur PC)
   ui/                     thème, pictogrammes animés, les trois tableaux

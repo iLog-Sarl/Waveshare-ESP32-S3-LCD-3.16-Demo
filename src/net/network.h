@@ -1,9 +1,11 @@
 // WiFi, heure NTP et relevés météo Open-Meteo, dans une tâche dédiée (cœur 0)
 // pour que les attentes réseau ne figent jamais l'affichage.
 //
-// Réseau connu : celui saisi sur la page du point d'accès (gardé en NVS), sinon
-// celui de include/secrets.h. Sans lui pendant 5 min, la carte ouvre un point
-// d'accès (voir wifi_recovery.h) avec une page de réglage sur http://192.168.4.1.
+// Réseaux enregistrés (NVS, voir wifi_store.h) : ceux saisis sur la page du point
+// d'accès et celui de include/secrets.h. Le réseau par défaut est essayé d'abord,
+// puis les autres visibles ; un réseau connecté depuis 1 min devient celui par
+// défaut. Sans réseau joignable pendant 5 min, la carte ouvre un point d'accès
+// (voir wifi_recovery.h) avec une page de réglage sur http://192.168.4.1.
 #pragma once
 
 #include <stdint.h>
@@ -21,7 +23,7 @@ enum class State : uint8_t {
 struct Status {
     State state = State::Connecting;
     int8_t rssi = 0;
-    char ssid[33] = "";     // réseau connu ("" : aucun)
+    char ssid[33] = "";     // réseau connecté ou en cours d'essai ("" : aucun réseau enregistré)
     char ap_ssid[33] = "";  // nom du point d'accès
     char ip[16] = "";       // adresse sur le réseau connu, ou celle du point d'accès
     char mac[18] = "";
@@ -42,7 +44,7 @@ uint32_t weather_version();
 void refresh_weather();
 
 // Ouvre le point d'accès tout de suite, même connecté (commande série a, pour essai :
-// si le réseau connu est là, le retest de la minute suivante le retrouve)
+// si un réseau enregistré est là, le retest de la minute suivante le retrouve)
 void force_access_point();
 
 }  // namespace net

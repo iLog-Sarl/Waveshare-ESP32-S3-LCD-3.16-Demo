@@ -16,7 +16,7 @@ std::string html_escape(const std::string &text);
 
 struct FormInfo {
     std::string device;                // nom du point d'accès
-    std::string known_ssid;            // réseau connu ("" : aucun)
+    std::vector<std::string> known;    // réseaux enregistrés, celui par défaut d'abord
     std::string message;               // résultat du dernier essai ("" : aucun)
     bool message_is_error = false;
     std::vector<std::string> visible;  // réseaux vus au dernier balayage, du plus fort au plus faible

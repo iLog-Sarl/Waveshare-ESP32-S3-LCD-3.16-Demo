@@ -18,6 +18,7 @@
 
 #include "net/portal_page.h"
 #include "net/wifi_recovery.h"
+#include "net/wifi_store.h"
 #include "sensors/sensors.h"
 
 #if __has_include("secrets.h")
@@ -44,10 +45,14 @@ constexpr const char *TAG = "net";
 constexpr uint32_t kRefreshOkMs = 10 * 60 * 1000;   // relevé toutes les 10 min
 constexpr uint32_t kRetryMs = 30 * 1000;            // nouvel essai après un échec
 constexpr uint32_t kRtcResyncMs = 6 * 3600 * 1000;  // remise à l'heure du PCF85063
-constexpr uint32_t kStaRetryMs = 30 * 1000;         // réseau absent : relance de la connexion
-constexpr uint32_t kTryConnectMs = 15 * 1000;       // essai depuis le point d'accès
+constexpr uint32_t kTryConnectMs = 15 * 1000;       // essai d'un réseau
+constexpr uint8_t kMaxRetries = 2;                  // relances par essai après un refus
+constexpr uint32_t kScanMsPerChannel = 300;         // balayage ~4 s : un signal faible peut manquer à 120 ms
+constexpr uint32_t kRescanMs = 10 * 1000;           // aucun réseau enregistré visible : nouveau balayage
+constexpr uint32_t kDefaultAfterMs = 60 * 1000;     // connecté depuis 1 min : réseau par défaut
 constexpr size_t kMaxVisible = 12;                  // réseaux proposés sur la page
-constexpr const char *kNvsNamespace = "demo_wifi";  // réseau saisi sur la page
+constexpr const char *kNvsNamespace = "demo_wifi";
+constexpr const char *kNvsKey = "nets";             // NetworkList::to_json()
 
 portMUX_TYPE s_status_lock = portMUX_INITIALIZER_UNLOCKED;
 Status s_status;
@@ -56,14 +61,55 @@ weather::Report s_report;
 volatile bool s_refresh_request = false;
 volatile bool s_ntp_event = false;
 volatile bool s_force_ap = false;
+volatile bool s_sta_refused = false;  // déconnexion signalée par le pilote depuis le dernier begin()
+
+// Déconnexions du pilote (tâche des événements Arduino). Les départs volontaires
+// (nos WiFi.disconnect()) ne comptent pas comme un refus.
+void on_sta_disconnected(arduino_event_id_t, arduino_event_info_t info) {
+    const uint8_t reason = info.wifi_sta_disconnected.reason;
+    if (reason != WIFI_REASON_ASSOC_LEAVE && reason != WIFI_REASON_STA_LEAVING) s_sta_refused = true;
+}
+
+// Essai d'un réseau. Le pilote ne relance de lui-même qu'au tout premier essai du
+// démarrage, or le routeur refuse parfois la première authentification d'un signal
+// faible (AUTH_FAIL) : jusqu'à kMaxRetries relances pendant kTryConnectMs.
+struct Attempt {
+    WifiNetwork net;
+    uint32_t started = 0;
+    uint32_t last_begin = 0;
+    uint8_t retries = 0;
+
+    void begin(const WifiNetwork &n) {
+        net = n;
+        retries = 0;
+        started = last_begin = millis();
+        s_sta_refused = false;
+        WiFi.begin(net.ssid.c_str(), net.pass.empty() ? nullptr : net.pass.c_str());
+    }
+    void poll(uint32_t now) {
+        if (!s_sta_refused || retries >= kMaxRetries || now - last_begin < 1000) return;
+        s_sta_refused = false;
+        ++retries;
+        last_begin = now;
+        WiFi.begin(net.ssid.c_str(), net.pass.empty() ? nullptr : net.pass.c_str());
+    }
+    bool expired(uint32_t now) const { return now - started >= kTryConnectMs; }
+};
 
 // État propre à la tâche réseau (les gestionnaires de la page y tournent aussi)
-std::string s_ssid, s_pass;  // réseau connu
+NetworkList s_nets;           // réseaux enregistrés, par défaut d'abord (+ secrets.h en dernier)
+std::string s_saved_json;     // contenu de la NVS : on n'écrit que ce qui change
+std::string s_current;        // réseau connecté, ou en cours d'essai
+std::vector<size_t> s_queue;  // réseaux visibles restant à essayer (indices dans s_nets)
+bool s_trying = false;        // essai en cours (hors point d'accès)
+Attempt s_attempt;
+uint32_t s_next_scan = 0;
+bool s_none_logged = false;   // « aucun réseau visible » déjà écrit au journal
 Recovery s_recovery;
 char s_ap_ssid[33] = "";
 WebServer s_web(80);
 DNSServer s_dns;
-std::vector<std::string> s_visible;  // dernier balayage, du plus fort au plus faible
+std::vector<std::string> s_visible;  // dernier balayage, du plus fort au plus faible (pour la page)
 std::string s_portal_msg;            // résultat du dernier essai, pour la page
 bool s_portal_msg_err = false;
 bool s_pending = false;              // réseau saisi sur la page, à essayer
@@ -72,7 +118,7 @@ uint32_t s_pending_at = 0;
 
 void on_ntp_sync(struct timeval *) { s_ntp_event = true; }
 
-// ---------- Réseau connu : NVS (page du point d'accès), sinon secrets.h ----------
+// ---------- Réseaux enregistrés : NVS, plus celui de secrets.h ----------
 
 bool nvs_read(nvs_handle_t h, const char *key, std::string &out) {
     size_t len = 0;
@@ -83,40 +129,45 @@ bool nvs_read(nvs_handle_t h, const char *key, std::string &out) {
     return true;
 }
 
-void load_credentials() {
-    const char *from = "include/secrets.h";
+void load_networks() {
     nvs_handle_t h;
-    // Lecture seule : rien n'est écrit en flash au démarrage (voir save_credentials)
+    // Lecture seule : rien n'est écrit en flash au démarrage (voir save_networks)
     if (nvs_open(kNvsNamespace, NVS_READONLY, &h) == ESP_OK) {
-        std::string ssid, pass;
-        if (nvs_read(h, "ssid", ssid) && !ssid.empty()) {
-            nvs_read(h, "pass", pass);
-            s_ssid = ssid;
-            s_pass = pass;
-            from = "page du point d'accès";
+        std::string json;
+        if (nvs_read(h, kNvsKey, json)) {
+            if (s_nets.from_json(json.c_str(), json.size())) {
+                s_saved_json = json;
+            } else {
+                Serial.println("[net] ERREUR : liste des réseaux illisible en NVS, ignorée");
+            }
         }
         nvs_close(h);
     }
-    if (s_ssid.empty()) {
-        s_ssid = WIFI_SSID;
-        s_pass = WIFI_PASSWORD;
-    }
-    if (s_ssid.empty()) {
+    s_nets.add_last(WIFI_SSID, WIFI_PASSWORD);  // réseau de secrets.h, s'il n'y est pas
+    if (s_nets.empty()) {
         Serial.println("[net] Aucun réseau WiFi connu : point d'accès tout de suite");
-    } else {
-        Serial.printf("[net] Réseau connu : « %s » (%s)\n", s_ssid.c_str(), from);
+        return;
     }
+    std::string names;
+    for (const WifiNetwork &n : s_nets.all()) names += (names.empty() ? "" : ", ") + n.ssid;
+    Serial.printf("[net] Réseaux connus, par défaut d'abord : %s\n", names.c_str());
 }
 
+enum class Saved : uint8_t { Unchanged, Written, Failed };
+
 // Écriture en flash : le cache est coupé et l'interruption qui alimente l'écran
-// attend (image décalée). Faite une fois, juste avant de redémarrer.
-bool save_credentials(const std::string &ssid, const std::string &pass) {
+// attend. Rare : un réseau saisi sur la page (suivi d'un redémarrage), ou un autre
+// réseau qui devient celui par défaut.
+Saved save_networks() {
+    const std::string json = s_nets.to_json();
+    if (json == s_saved_json) return Saved::Unchanged;
     nvs_handle_t h;
-    if (nvs_open(kNvsNamespace, NVS_READWRITE, &h) != ESP_OK) return false;
-    const bool ok = nvs_set_str(h, "ssid", ssid.c_str()) == ESP_OK &&
-                    nvs_set_str(h, "pass", pass.c_str()) == ESP_OK && nvs_commit(h) == ESP_OK;
+    if (nvs_open(kNvsNamespace, NVS_READWRITE, &h) != ESP_OK) return Saved::Failed;
+    const bool ok = nvs_set_str(h, kNvsKey, json.c_str()) == ESP_OK && nvs_commit(h) == ESP_OK;
     nvs_close(h);
-    return ok;
+    if (!ok) return Saved::Failed;
+    s_saved_json = json;
+    return Saved::Written;
 }
 
 // ---------- État publié pour l'interface ----------
@@ -132,7 +183,8 @@ void update_status() {
     const bool ap = s_recovery.ap_active();
     st.state = connected ? State::Connected : ap ? State::AccessPoint : State::Connecting;
     st.rssi = connected ? WiFi.RSSI() : 0;
-    strlcpy(st.ssid, s_ssid.c_str(), sizeof(st.ssid));
+    const std::string &shown = !s_current.empty() || s_nets.empty() ? s_current : s_nets.all()[0].ssid;
+    strlcpy(st.ssid, shown.c_str(), sizeof(st.ssid));
     strlcpy(st.ap_ssid, s_ap_ssid, sizeof(st.ap_ssid));
     const String ip = connected ? WiFi.localIP().toString() : ap ? WiFi.softAPIP().toString() : String("-");
     strlcpy(st.ip, ip.c_str(), sizeof(st.ip));
@@ -159,7 +211,7 @@ void send_form() {
     s_recovery.page_used(millis());
     portal::FormInfo info;
     info.device = s_ap_ssid;
-    info.known_ssid = s_ssid;
+    for (const WifiNetwork &n : s_nets.all()) info.known.push_back(n.ssid);
     info.message = s_portal_msg;
     info.message_is_error = s_portal_msg_err;
     info.visible = s_visible;
@@ -196,35 +248,96 @@ void serve_portal() {
     s_web.handleClient();
 }
 
-// Balaye les canaux (~2 s), garde la liste pour la page ; vrai si le réseau connu est vu
-bool scan_networks() {
-    const int16_t n = WiFi.scanNetworks(false, false, false, 120);
+// Balaye les canaux (~4 s) : réseaux vus, du plus fort au plus faible. Les
+// premiers sont gardés pour la page.
+std::vector<std::string> scan_networks() {
+    const int16_t n = WiFi.scanNetworks(false, false, false, kScanMsPerChannel);
     std::vector<std::pair<int32_t, std::string>> found;
-    bool seen = false;
     for (int16_t i = 0; i < n; ++i) {
-        const std::string ssid = WiFi.SSID(i).c_str();
-        if (ssid.empty()) continue;
-        if (ssid == s_ssid) seen = true;
-        found.emplace_back(WiFi.RSSI(i), ssid);
+        std::string ssid = WiFi.SSID(i).c_str();
+        if (!ssid.empty()) found.emplace_back(WiFi.RSSI(i), std::move(ssid));
     }
     WiFi.scanDelete();
     std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
-    s_visible.clear();
+    std::vector<std::string> visible;
     for (const auto &f : found) {
-        if (s_visible.size() >= kMaxVisible) break;
-        if (std::find(s_visible.begin(), s_visible.end(), f.second) == s_visible.end()) s_visible.push_back(f.second);
+        if (std::find(visible.begin(), visible.end(), f.second) == visible.end()) visible.push_back(f.second);
     }
-    return seen;
+    s_visible.assign(visible.begin(), visible.begin() + std::min(visible.size(), kMaxVisible));
+    return visible;
 }
+
+// ---------- Connexion hors point d'accès ----------
+
+void begin_network(const WifiNetwork &n) {
+    s_current = n.ssid;
+    WiFi.disconnect();
+    s_attempt.begin(n);
+    s_trying = true;
+    Serial.printf("[net] Essai de « %s »…\n", n.ssid.c_str());
+}
+
+// Non connecté, point d'accès fermé : essaie un à un les réseaux enregistrés
+// visibles, le réseau par défaut d'abord, chacun kTryConnectMs ; puis rebalaye.
+void sta_step(uint32_t now) {
+    if (s_trying) {
+        s_attempt.poll(now);
+        if (!s_attempt.expired(now)) return;
+        s_trying = false;
+        WiFi.disconnect();
+        Serial.printf("[net] « %s » : pas de connexion (%u relance(s))\n", s_current.c_str(),
+                      static_cast<unsigned>(s_attempt.retries));
+    }
+    if (s_queue.empty()) {
+        if (static_cast<int32_t>(now - s_next_scan) < 0) return;
+        const std::vector<std::string> visible = scan_networks();
+        s_queue = s_nets.candidates(visible);
+        s_next_scan = millis() + kRescanMs;
+        if (s_queue.empty()) {
+            if (!s_none_logged) {
+                Serial.printf("[net] Aucun réseau enregistré visible (%u réseaux vus), nouveau balayage toutes les %lu s\n",
+                              static_cast<unsigned>(visible.size()), static_cast<unsigned long>(kRescanMs / 1000));
+                s_none_logged = true;
+            }
+            return;
+        }
+        s_none_logged = false;
+    }
+    const size_t idx = s_queue.front();
+    s_queue.erase(s_queue.begin());
+    begin_network(s_nets.all()[idx]);
+}
+
+// Connecté depuis kDefaultAfterMs : ce réseau devient celui par défaut (premier
+// essayé au prochain démarrage), et la liste est enregistrée si elle a changé.
+void make_default(const std::string &ssid) {
+    const WifiNetwork *found = s_nets.find(ssid);
+    if (!found) return;
+    const WifiNetwork n = *found;  // copie : put_first réordonne la liste
+    s_nets.put_first(n.ssid, n.pass);
+    switch (save_networks()) {
+        case Saved::Written:
+            Serial.printf("[net] « %s » connecté depuis 1 min : réseau par défaut, liste enregistrée (%u réseaux)\n",
+                          n.ssid.c_str(), static_cast<unsigned>(s_nets.all().size()));
+            break;
+        case Saved::Failed:
+            Serial.println("[net] ERREUR : liste des réseaux non enregistrée (NVS)");
+            break;
+        case Saved::Unchanged: break;
+    }
+}
+
+// ---------- Point d'accès ----------
 
 // Essaie un réseau sans fermer le point d'accès ; rend l'état final
 wl_status_t try_connect(const std::string &ssid, const std::string &pass) {
-    WiFi.begin(ssid.c_str(), pass.empty() ? nullptr : pass.c_str());
-    const uint32_t t0 = millis();
+    Attempt a;
+    a.begin(WifiNetwork{ssid, pass});
     wl_status_t st = WiFi.status();
-    while (millis() - t0 < kTryConnectMs) {
+    while (!a.expired(millis())) {
         st = WiFi.status();
         if (st == WL_CONNECTED) return st;
+        a.poll(millis());
         serve_portal();
         vTaskDelay(pdMS_TO_TICKS(20));
     }
@@ -233,9 +346,8 @@ wl_status_t try_connect(const std::string &ssid, const std::string &pass) {
 }
 
 void start_ap() {
-    // Plus d'essais de reconnexion en arrière-plan : ils font changer de canal la
-    // radio, que le point d'accès partage. Le retest de chaque minute les remplace.
-    WiFi.setAutoReconnect(false);
+    s_trying = false;
+    s_queue.clear();
     WiFi.disconnect();
     for (int i = 0; i < 50 && WiFi.status() == WL_CONNECTED; ++i) vTaskDelay(pdMS_TO_TICKS(20));
     WiFi.mode(WIFI_AP_STA);
@@ -252,23 +364,29 @@ void stop_ap() {
     s_web.stop();
     s_dns.stop();
     WiFi.softAPdisconnect(true);
-    WiFi.setAutoReconnect(true);
     s_visible.clear();
-    Serial.printf("[net] Réseau « %s » retrouvé : point d'accès fermé\n", s_ssid.c_str());
+    Serial.printf("[net] Réseau « %s » retrouvé : point d'accès fermé\n", s_current.c_str());
 }
 
-// Retest de chaque minute : le réseau connu est-il revenu ?
+// Retest de chaque minute : un réseau enregistré est-il revenu ? Ceux qui sont
+// visibles sont essayés dans l'ordre de la liste.
 void retest() {
-    const bool seen = scan_networks();
-    if (s_ssid.empty()) return;
-    if (!seen) {
-        Serial.printf("[net] Retest : « %s » absent (%u réseaux vus)\n", s_ssid.c_str(),
-                      static_cast<unsigned>(s_visible.size()));
+    const std::vector<std::string> visible = scan_networks();
+    if (s_nets.empty()) return;
+    const std::vector<size_t> cands = s_nets.candidates(visible);
+    if (cands.empty()) {
+        Serial.printf("[net] Retest : aucun réseau enregistré visible (%u réseaux vus)\n",
+                      static_cast<unsigned>(visible.size()));
         return;
     }
-    Serial.printf("[net] Retest : « %s » visible, connexion…\n", s_ssid.c_str());
-    if (try_connect(s_ssid, s_pass) != WL_CONNECTED) {
-        Serial.printf("[net] Retest : connexion à « %s » refusée\n", s_ssid.c_str());
+    for (const size_t idx : cands) {
+        const WifiNetwork n = s_nets.all()[idx];
+        Serial.printf("[net] Retest : « %s » visible, connexion…\n", n.ssid.c_str());
+        if (try_connect(n.ssid, n.pass) == WL_CONNECTED) {
+            s_current = n.ssid;
+            return;
+        }
+        Serial.printf("[net] Retest : connexion à « %s » refusée\n", n.ssid.c_str());
     }
 }
 
@@ -282,16 +400,21 @@ void try_pending() {
     Serial.printf("[net] Page : essai du réseau « %s »…\n", ssid.c_str());
     const wl_status_t st = try_connect(ssid, pass);
     if (st == WL_CONNECTED) {
-        if (save_credentials(ssid, pass)) {
-            Serial.printf("[net] Réseau « %s » enregistré : redémarrage\n", ssid.c_str());
-            Serial.flush();
-            delay(200);
-            ESP.restart();
+        s_current = ssid;
+        s_nets.put_first(ssid, pass);  // réseau choisi : celui par défaut
+        switch (save_networks()) {
+            case Saved::Written:
+                Serial.printf("[net] Réseau « %s » enregistré : redémarrage\n", ssid.c_str());
+                Serial.flush();
+                delay(200);
+                ESP.restart();
+                break;
+            case Saved::Unchanged: break;  // déjà le réseau par défaut, même mot de passe
+            case Saved::Failed:
+                // Le réseau sert jusqu'au prochain démarrage
+                Serial.printf("[net] ERREUR : réseau « %s » non enregistré (NVS)\n", ssid.c_str());
+                break;
         }
-        // Enregistrement impossible : le réseau sert jusqu'au prochain démarrage
-        Serial.printf("[net] ERREUR : réseau « %s » non enregistré (NVS)\n", ssid.c_str());
-        s_ssid = ssid;
-        s_pass = pass;
         return;
     }
     s_portal_msg = "Connexion à « " + ssid + " » impossible : " +
@@ -344,14 +467,17 @@ bool fetch_weather() {
 // ---------- Tâche ----------
 
 void net_task(void *) {
-    load_credentials();
+    load_networks();
 
     // Pas d'écriture des identifiants en flash (NVS) par le pilote WiFi : pendant
     // une écriture flash le cache est coupé et l'interruption qui alimente l'écran attend.
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
     WiFi.setHostname("ws-s3-lcd316");
-    WiFi.setAutoReconnect(true);
+    // La tâche choisit elle-même le réseau à essayer (sta_step) : le pilote ne relance
+    // pas après certains échecs, et ses essais gêneraient le point d'accès.
+    WiFi.setAutoReconnect(false);
+    WiFi.onEvent(on_sta_disconnected, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
 
     uint8_t mac[6];
     WiFi.macAddress(mac);
@@ -361,16 +487,13 @@ void net_task(void *) {
     s_web.on("/save", HTTP_POST, handle_save);
     s_web.onNotFound(handle_other);
 
-    uint32_t last_begin = millis();
-    if (!s_ssid.empty()) {
-        WiFi.begin(s_ssid.c_str(), s_pass.empty() ? nullptr : s_pass.c_str());
-        ESP_LOGI(TAG, "Connexion à « %s »…", s_ssid.c_str());
-    }
+    if (!s_nets.empty()) begin_network(s_nets.all()[0]);  // réseau par défaut, sans balayage
 
     bool ntp_started = false;
     bool time_synced = false;
     bool was_connected = false;
-    uint32_t next_fetch = 0, last_rtc_sync = 0, last_status = 0;
+    bool default_checked = false;
+    uint32_t next_fetch = 0, last_rtc_sync = 0, last_status = 0, connected_since = 0;
 
     for (;;) {
         uint32_t now = millis();
@@ -381,12 +504,12 @@ void net_task(void *) {
         }
 
         bool connected = WiFi.status() == WL_CONNECTED;
-        switch (s_recovery.update(now, connected, !s_ssid.empty())) {
+        switch (s_recovery.update(now, connected, !s_nets.empty())) {
             case Recovery::Action::StartAp:
                 if (forced) {
                     Serial.println("[net] Point d'accès sur demande (commande a)");
-                } else if (!s_ssid.empty()) {
-                    Serial.printf("[net] Pas de réseau « %s » depuis 5 min : point d'accès\n", s_ssid.c_str());
+                } else if (!s_nets.empty()) {
+                    Serial.println("[net] Aucun réseau enregistré joignable depuis 5 min : point d'accès");
                 }
                 start_ap();
                 break;
@@ -402,12 +525,20 @@ void net_task(void *) {
         if (connected != was_connected) {
             was_connected = connected;
             if (connected) {
-                Serial.printf("[net] WiFi connecté : IP %s, %d dBm\n", WiFi.localIP().toString().c_str(),
-                              WiFi.RSSI());
+                s_trying = false;
+                s_queue.clear();
+                s_none_logged = false;
+                s_current = WiFi.SSID().c_str();
+                connected_since = now;
+                default_checked = false;
+                Serial.printf("[net] WiFi connecté à « %s » : IP %s, %d dBm\n", s_current.c_str(),
+                              WiFi.localIP().toString().c_str(), WiFi.RSSI());
+            } else if (s_recovery.ap_active()) {
+                Serial.println("[net] WiFi déconnecté (point d'accès ouvert)");
             } else {
-                Serial.println(s_recovery.ap_active() ? "[net] WiFi déconnecté (point d'accès ouvert)"
-                                                      : "[net] WiFi perdu, reconnexion…");
-                last_begin = now;
+                // Réseau perdu : on le réessaie d'abord, puis les autres (sta_step)
+                Serial.printf("[net] WiFi « %s » perdu\n", s_current.c_str());
+                if (const WifiNetwork *n = s_nets.find(s_current)) begin_network(*n);
             }
         }
         if (now - last_status >= 500) {
@@ -415,12 +546,10 @@ void net_task(void *) {
             update_status();
         }
 
-        // Réseau absent, point d'accès fermé : le pilote ne relance pas après certains
-        // échecs (mot de passe refusé…), la tâche relance donc elle-même.
-        if (!connected && !s_recovery.ap_active() && !s_ssid.empty() && now - last_begin >= kStaRetryMs) {
-            last_begin = now;
-            WiFi.disconnect();
-            WiFi.begin(s_ssid.c_str(), s_pass.empty() ? nullptr : s_pass.c_str());
+        if (!connected && !s_recovery.ap_active() && !s_nets.empty()) sta_step(now);
+        if (connected && !default_checked && now - connected_since >= kDefaultAfterMs) {
+            default_checked = true;
+            make_default(s_current);
         }
 
         if (connected) {

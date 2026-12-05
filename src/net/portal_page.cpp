@@ -59,11 +59,17 @@ std::string form_page(const FormInfo &info) {
     p += "<title>Démonstrateur ESP32 : WiFi</title>";
     p += kStyle;
     p += "<h1>Démonstrateur ESP32</h1><p>Point d'accès <b>" + html_escape(info.device) + "</b>. ";
-    if (info.known_ssid.empty()) {
+    if (info.known.empty()) {
         p += "Aucun réseau WiFi enregistré.";
     } else {
-        p += "Réseau WiFi enregistré : <b>" + html_escape(info.known_ssid) +
-             "</b>, introuvable ou refusé ; la carte le reteste chaque minute.";
+        p += info.known.size() == 1 ? "Réseau WiFi enregistré : " : "Réseaux WiFi enregistrés : ";
+        for (size_t i = 0; i < info.known.size(); ++i) {
+            if (i) p += ", ";
+            p += "<b>" + html_escape(info.known[i]) + "</b>";
+            if (i == 0 && info.known.size() > 1) p += " (par défaut)";
+        }
+        p += info.known.size() == 1 ? ", introuvable ou refusé ; la carte le reteste chaque minute."
+                                    : ", introuvables ou refusés ; la carte les reteste chaque minute.";
     }
     p += "</p>";
     if (!info.message.empty()) {
@@ -74,7 +80,7 @@ std::string form_page(const FormInfo &info) {
          "<label for=\"ssid\">Réseau (SSID)</label>"
          "<input type=\"text\" id=\"ssid\" name=\"ssid\" list=\"nets\" maxlength=\"32\" required "
          "autocomplete=\"off\" autocapitalize=\"none\" value=\"" +
-         html_escape(info.known_ssid) + "\"><datalist id=\"nets\">";
+         html_escape(info.known.empty() ? std::string() : info.known[0]) + "\"><datalist id=\"nets\">";
     for (const std::string &s : info.visible) p += "<option value=\"" + html_escape(s) + "\">";
     p += "</datalist>"
          "<label for=\"pw\">Mot de passe</label>"
@@ -82,9 +88,9 @@ std::string form_page(const FormInfo &info) {
          "<label><input type=\"checkbox\" onclick=\"pw.type=this.checked?'text':'password'\"> "
          "Afficher le mot de passe</label>"
          "<button>Enregistrer et se connecter</button></form>"
-         "<small>La carte essaie ce réseau. Si la connexion réussit, elle l'enregistre et "
-         "redémarre : le point d'accès disparaît. Sinon, le point d'accès reste ouvert et cette "
-         "page indique l'erreur.</small>";
+         "<small>La carte essaie ce réseau. Si la connexion réussit, elle l'ajoute aux réseaux "
+         "enregistrés comme réseau par défaut et redémarre : le point d'accès disparaît. Sinon, "
+         "le point d'accès reste ouvert et cette page indique l'erreur.</small>";
     p += kTail;
     return p;
 }
