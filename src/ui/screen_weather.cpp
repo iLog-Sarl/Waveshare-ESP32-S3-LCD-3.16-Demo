@@ -13,6 +13,7 @@
 #include <math.h>
 
 #include <initializer_list>
+#include <string>
 #include <time.h>
 
 #include "net/network.h"
@@ -132,6 +133,36 @@ class WeatherScreen : public Screen {
 
     void on_hide() override { progress_stop(progress_); }
 
+    // Préchauffage (écran éteint) : chaque glyphe des noms et des pays possibles,
+    // villes fixes et réservoir du tirage, est tracé une fois. Sinon une ville tirée
+    // plus tard fait tracer ses lettres par stb_truetype (lectures en flash, même
+    // bus que la PSRAM de l'image) pendant que l'écran tourne : interruption de
+    // l'écran retardée, image décalée. Mesuré : 57 glyphes en 36 px et 59 en 18 px,
+    // dans les caches de 128 et 256 glyphes de theme.cpp.
+    void prewarm() override {
+        std::string names = "Au hasard", countries = "Tirée au sort à chaque relevé";
+        for (size_t i = 0; i < weather::city_count(); ++i) {
+            add_glyphs(names, weather::city(i).name);
+            add_glyphs(countries, weather::city(i).country);
+        }
+        for (size_t i = 0; i < weather::pool_size(); ++i) {
+            add_glyphs(names, weather::pool_city(i).name);
+            add_glyphs(countries, weather::pool_city(i).country);
+        }
+        lv_obj_t *big = make_label(body_, fonts().s36, color::text(), names.c_str());
+        lv_obj_t *small = make_label(body_, fonts().s18, color::text(), countries.c_str());
+        for (lv_obj_t *l : {big, small}) {
+            lv_obj_set_width(l, kScreenW - 40);
+            lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+        }
+        lv_obj_set_pos(big, 20, 0);
+        lv_obj_set_pos(small, 20, 200);
+        lv_refr_now(nullptr);
+        lv_obj_delete(big);
+        lv_obj_delete(small);
+        lv_refr_now(nullptr);  // la carte elle-même
+    }
+
     void on_click() override { next_city(); }
 
     void on_pause_changed() override { restart_progress(); }
@@ -149,6 +180,17 @@ class WeatherScreen : public Screen {
     }
 
   private:
+    // Ajoute à `set` les caractères UTF-8 de `text` qu'il ne contient pas encore
+    static void add_glyphs(std::string &set, const char *text) {
+        for (const char *p = text; *p;) {
+            size_t n = 1;
+            while ((static_cast<unsigned char>(p[n]) & 0xC0) == 0x80) ++n;
+            const std::string ch(p, n);
+            if (set.find(ch) == std::string::npos) set += ch;
+            p += n;
+        }
+    }
+
     // Barre du temps restant avant la ville suivante ; vide si l'affichage est figé
     void restart_progress() {
         if (auto_paused()) progress_reset(progress_);

@@ -250,7 +250,11 @@ test/                     Unity tests on PC: pio test -e native
   letter pair); glyph caches large enough, and every screen drawn once at startup with the
   display off (~1.8 s), so that no glyph is rasterized during a screen change; texts
   changed only when they differ; clock hands in tight bounding boxes. The header clock has
-  one fixed-width cell per digit, so it no longer moves. Measurements: WsLcd316Display README.
+  one fixed-width cell per digit, so it no longer moves. Texts that appear later count too:
+  the Weather screen also draws, at startup, every glyph of the names and countries in
+  `config/cities.json`, random pool included (57 glyphs at 36 px, 59 at 18 px). Without
+  it, a drawn city such as « Cuzco » had its letters rasterized during the slide, and the
+  image shifted again. Measurements: WsLcd316Display README.
 - **LVGL memory in PSRAM**: with libc `malloc()`, every block under 4 KB went to internal
   SRAM (91 KB free once the UI was built); with LVGL's built-in allocator and its pool in
   PSRAM, ~190 KB remain for Wi-Fi and TLS.

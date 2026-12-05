@@ -256,7 +256,11 @@ test/                     tests Unity sur PC : pio test -e native
   écran éteint (~1,8 s), pour qu'aucun glyphe ne soit tracé pendant un changement de
   tableau ; textes changés seulement s'ils diffèrent ; aiguilles de l'horloge dans des
   cadres serrés. L'heure de l'en-tête a une case de largeur fixe par chiffre : elle ne
-  bouge plus. Mesures : README de WsLcd316Display.
+  bouge plus. Les textes qui n'apparaissent que plus tard comptent aussi : le tableau Météo
+  trace aussi au démarrage chaque glyphe des noms et pays de `config/cities.json`,
+  réservoir du tirage compris (57 glyphes en 36 px, 59 en 18 px). Sans cela, une ville
+  tirée comme « Cuzco » faisait tracer ses lettres pendant le glissement, et l'image se
+  décalait de nouveau. Mesures : README de WsLcd316Display.
 - **Mémoire LVGL en PSRAM** : avec le `malloc()` de la libc, tout bloc de moins de 4 Ko
   partait en SRAM interne (91 Ko libres une fois l'interface construite) ; avec
   l'allocateur intégré de LVGL et sa réserve en PSRAM, il reste ~190 Ko pour le Wi-Fi et le TLS.
