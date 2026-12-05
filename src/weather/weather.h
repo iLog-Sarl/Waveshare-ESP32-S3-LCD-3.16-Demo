@@ -1,4 +1,4 @@
-// Données météo : villes suivies, codes WMO, analyse de la réponse Open-Meteo.
+// Données météo : lieux suivis, codes WMO, analyse de la réponse Open-Meteo.
 // Sans dépendance au matériel (testable sur PC).
 #pragma once
 
@@ -7,10 +7,10 @@
 
 namespace weather {
 
-// Lieux suivis : les villes de config/cities.json, embarqué dans le firmware à la
-// compilation et lu au démarrage (voir load_cities()), puis kRandomPlaces points
-// tirés au hasard sur le globe, en fin de liste, renouvelés à chaque relevé (voir
-// set_random_place()).
+// Lieux suivis : les villes fixes de config/cities.json ("cities"), puis
+// kRandomPlaces villes tirées au sort à chaque relevé dans le réservoir du même
+// fichier ("random"). Le fichier est embarqué dans le firmware à la compilation et
+// lu au démarrage (voir load_cities()).
 struct City {
     char name[32] = "";
     char country[32] = "";
@@ -18,31 +18,31 @@ struct City {
     float lon = 0;
 };
 
-constexpr size_t kMaxCities = 8;     // villes de config/cities.json
-constexpr size_t kRandomPlaces = 2;  // points au hasard, après les villes
+constexpr size_t kMaxCities = 8;     // villes fixes
+constexpr size_t kMaxPool = 200;     // réservoir du tirage
+constexpr size_t kRandomPlaces = 2;  // villes tirées au sort, après les villes fixes
 constexpr size_t kMaxPlaces = kMaxCities + kRandomPlaces;  // points de l'écran, tableaux, URL
 constexpr size_t kHourlyPoints = 24;
 
-// Lit {"cities": [{"name", "country", "lat", "lon"}, …]}. Une ville sans nom ou
-// aux coordonnées invalides est ignorée ; au-delà de kMaxCities, le reste aussi.
-// Retourne le nombre de villes retenues. 0 : JSON invalide ou sans ville, la liste
-// en place est gardée (au départ : Veyras seule).
+// Lit {"cities": [{"name", "country", "lat", "lon"}, …], "random": [même forme]}.
+// Une ville sans nom ou aux coordonnées invalides est ignorée, comme une ville du
+// réservoir qui est déjà une ville fixe ; au-delà de kMaxCities (kMaxPool pour le
+// réservoir), le reste aussi. Retourne le nombre de villes fixes retenues. 0 : JSON
+// invalide ou sans ville fixe, les listes en place sont gardées (au départ : Veyras
+// seule, réservoir vide).
 size_t load_cities(const char *json, size_t len);
-size_t city_count();             // villes seulement
-const City &city(size_t index);  // ville `index` (hors liste : la première)
+size_t city_count();                  // villes fixes
+const City &city(size_t index);       // ville fixe `index` (hors liste : la première)
+size_t pool_size();                   // villes du réservoir
+const City &pool_city(size_t index);  // ville du réservoir (hors réservoir : la première ville fixe)
 
-size_t place_count();            // villes + points au hasard
-bool is_random(size_t place);    // vrai pour les kRandomPlaces derniers lieux
+size_t place_count();                 // villes fixes + villes tirées (moins de 2 si le réservoir est petit)
+bool is_random(size_t place);         // vrai pour les villes tirées, en fin de liste
 
-// Point tiré uniformément sur la sphère à partir de deux nombres de 32 bits : chaque
-// km² a la même chance (une latitude uniforme surchargerait les pôles).
-void random_point(uint32_t r1, uint32_t r2, float &lat, float &lon);
-// Fixe le point au hasard k (0 … kRandomPlaces - 1) ; la tâche réseau le tire avant
-// chaque build_url().
-void set_random_place(size_t k, float lat, float lon);
-// Nom d'un point : « 23° S · 151° O » (degrés entiers : tient en 36 px à côté de la
-// colonne de droite du tableau). Retourne `out`.
-const char *coords_name(float lat, float lon, char *out, size_t size);
+// Tire les villes au sort : r[k] (nombre de 32 bits, esp_random() sur la carte)
+// choisit la k-ième parmi les villes du réservoir pas encore prises. La tâche réseau
+// tire avant chaque build_url() ; parse() note le tirage dans chaque relevé.
+void pick_random_places(const uint32_t r[kRandomPlaces]);
 
 enum class Icon : uint8_t { Clear, PartlyCloudy, Cloudy, Fog, Drizzle, Rain, Snow, Thunder };
 
@@ -67,9 +67,7 @@ struct CityWeather {
     int code = 0;            // WMO
     bool is_day = true;
     int32_t utc_offset_s = 0;
-    float lat = 0;           // point de grille retenu par Open-Meteo
-    float lon = 0;
-    float elevation = 0;     // m (0 en mer)
+    int16_t pool = -1;       // ville tirée : index dans le réservoir (-1 : ville fixe)
     float hourly[kHourlyPoints] = {};  // température des 24 prochaines heures
     size_t hourly_count = 0;
 };

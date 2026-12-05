@@ -1,4 +1,4 @@
-// Météo : liste des villes (JSON), points au hasard, codes WMO, points cardinaux,
+// Météo : liste des villes (JSON), tirage au sort, codes WMO, points cardinaux,
 // URL Open-Meteo, analyse JSON.
 #include <stdio.h>
 #include <string.h>
@@ -18,7 +18,15 @@ static const char kSixCities[] = R"({"cities": [
   {"name": "New York", "country": "États-Unis", "lat": 40.7128, "lon": -74.0060},
   {"name": "Pékin", "country": "Chine", "lat": 39.9042, "lon": 116.4074},
   {"name": "Téhéran", "country": "Iran", "lat": 35.6892, "lon": 51.3890}
+], "random": [
+  {"name": "Tokyo", "country": "Japon", "lat": 35.6895, "lon": 139.6917},
+  {"name": "Paris", "country": "France", "lat": 48.8566, "lon": 2.3522},
+  {"name": "Lima", "country": "Pérou", "lat": -12.0432, "lon": -77.0282},
+  {"name": "Sans lat", "lon": 1},
+  {"name": "Le Caire", "country": "Égypte", "lat": 30.0626, "lon": 31.2497},
+  {"name": "Sydney", "country": "Australie", "lat": -33.8678, "lon": 151.2073}
 ]})";
+static const char kFixedLat[] = "latitude=46.2919,48.8566,51.5072,40.7128,39.9042,35.6892,";
 
 void test_load_cities() {
     TEST_ASSERT_EQUAL(6, city_count());
@@ -62,46 +70,63 @@ void test_load_cities_skips_invalid_and_caps() {
 void test_config_file_loads() {
     FILE *f = fopen("config/cities.json", "rb");
     TEST_ASSERT_NOT_NULL_MESSAGE(f, "config/cities.json introuvable (lancer depuis le dossier du projet)");
-    char buf[4096];
+    static char buf[32768];
     const size_t n = fread(buf, 1, sizeof(buf), f);
     fclose(f);
+    TEST_ASSERT_LESS_THAN(sizeof(buf), n);
     TEST_ASSERT_GREATER_THAN(0, load_cities(buf, n));
+    TEST_ASSERT_GREATER_THAN(kRandomPlaces, pool_size());
     char url[640];
     TEST_ASSERT_GREATER_THAN(0, build_url(url, sizeof(url)));
 }
 
-// Les points au hasard suivent les villes
-void test_places_after_cities() {
+// Réservoir du tirage : doublon d'une ville fixe et ville invalide ignorés
+void test_random_pool() {
+    TEST_ASSERT_EQUAL(4, pool_size());
+    TEST_ASSERT_EQUAL_STRING("Tokyo", pool_city(0).name);
+    TEST_ASSERT_EQUAL_STRING("Lima", pool_city(1).name);
+    TEST_ASSERT_EQUAL_STRING("Australie", pool_city(3).country);
+    TEST_ASSERT_EQUAL_STRING("Sierre", pool_city(99).name);  // hors réservoir : première ville fixe
     TEST_ASSERT_EQUAL(6 + kRandomPlaces, place_count());
     TEST_ASSERT_FALSE(is_random(5));
     TEST_ASSERT_TRUE(is_random(6));
     TEST_ASSERT_TRUE(is_random(7));
 }
 
-// Tirage uniforme sur la sphère : la moitié des points entre 30° S et 30° N
-void test_random_point() {
-    float lat, lon;
-    random_point(0, 0, lat, lon);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, -90.0f, lat);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, -180.0f, lon);
-    random_point(0x40000000u, 0x80000000u, lat, lon);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, -30.0f, lat);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, lon);
-    random_point(0x80000000u, 0xC0000000u, lat, lon);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, lat);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 90.0f, lon);
-    random_point(0xC0000000u, 0xFFFFFFFFu, lat, lon);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 30.0f, lat);
-    TEST_ASSERT_TRUE(lon < 180.0f);
-    random_point(0xFFFFFFFFu, 0, lat, lon);
-    TEST_ASSERT_TRUE(lat > 89.9f && lat <= 90.0f);
+static void assert_drawn(uint32_t r0, uint32_t r1, const char *lats) {
+    const uint32_t r[kRandomPlaces] = {r0, r1};
+    pick_random_places(r);
+    char url[640];
+    TEST_ASSERT_GREATER_THAN(0, build_url(url, sizeof(url)));
+    const std::string want = std::string(kFixedLat) + lats + "&";
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(url, want.c_str()), url);
 }
 
-void test_coords_name() {
-    char buf[32];
-    TEST_ASSERT_EQUAL_STRING("23° S · 151° O", coords_name(-23.4f, -151.2f, buf, sizeof(buf)));
-    TEST_ASSERT_EQUAL_STRING("46° N · 8° E", coords_name(46.3f, 7.54f, buf, sizeof(buf)));
-    TEST_ASSERT_EQUAL_STRING("0° N · 180° E", coords_name(0.0f, 179.6f, buf, sizeof(buf)));
+// Deux villes différentes : la seconde est tirée parmi celles qui restent
+void test_pick_random_places() {
+    assert_drawn(3, 3, "-33.8678,35.6895");            // Sydney, puis rang 0 parmi Tokyo, Lima, Le Caire
+    assert_drawn(1, 1, "-12.0432,30.0626");            // Lima, puis rang 1 parmi Tokyo, Le Caire, Sydney
+    assert_drawn(5, 0xFFFFFFFFu, "-12.0432,35.6895");  // 5 % 4 = 1 : Lima ; 0xFFFFFFFF % 3 = 0 : Tokyo
+    assert_drawn(0, 2, "35.6895,-33.8678");            // Tokyo, puis rang 2 parmi Lima, Le Caire, Sydney
+}
+
+// Réservoir absent ou plus petit que le tirage
+void test_small_pool() {
+    const char none[] = R"({"cities": [{"name": "A", "lat": 1, "lon": 2}]})";
+    TEST_ASSERT_EQUAL(1, load_cities(none, sizeof(none) - 1));
+    TEST_ASSERT_EQUAL(0, pool_size());
+    TEST_ASSERT_EQUAL(1, place_count());
+    const uint32_t r[kRandomPlaces] = {7, 7};
+    pick_random_places(r);  // sans effet
+
+    const char one[] = R"({"cities": [{"name": "A", "lat": 1, "lon": 2}],
+                           "random": [{"name": "B", "lat": 3, "lon": 4}]})";
+    TEST_ASSERT_EQUAL(1, load_cities(one, sizeof(one) - 1));
+    TEST_ASSERT_EQUAL(2, place_count());
+    pick_random_places(r);
+    char url[640];
+    TEST_ASSERT_GREATER_THAN(0, build_url(url, sizeof(url)));
+    TEST_ASSERT_NOT_NULL(strstr(url, "latitude=1.0000,3.0000&"));
 }
 
 void test_describe_known_and_unknown_codes() {
@@ -125,24 +150,23 @@ void test_cardinal() {
 }
 
 void test_url_has_all_places() {
-    set_random_place(0, -23.4f, -151.2f);
-    set_random_place(1, 5.0f, -30.0f);
     char url[640];
-    const size_t n = build_url(url, sizeof(url));
+    const size_t n = build_url(url, sizeof(url));  // avant le premier tirage : les 2 premières du réservoir
     TEST_ASSERT_GREATER_THAN(0, n);
-    TEST_ASSERT_NOT_NULL(strstr(url, "latitude=46.2919,48.8566,51.5072,40.7128,39.9042,35.6892,-23.4000,5.0000&"));
-    TEST_ASSERT_NOT_NULL(strstr(url, "longitude=7.5356,2.3522,-0.1276,-74.0060,116.4074,51.3890,-151.2000,-30.0000&"));
+    TEST_ASSERT_NOT_NULL(strstr(url, "latitude=46.2919,48.8566,51.5072,40.7128,39.9042,35.6892,35.6895,-12.0432&"));
+    TEST_ASSERT_NOT_NULL(strstr(url, "longitude=7.5356,2.3522,-0.1276,-74.0060,116.4074,51.3890,139.6917,-77.0282&"));
     TEST_ASSERT_NOT_NULL(strstr(url, "forecast_hours=24"));
     TEST_ASSERT_EQUAL(0, build_url(url, 64));  // tampon trop court : refus
 
-    // Liste pleine, coordonnées les plus longues : l'URL tient dans le tampon du firmware
+    // Listes pleines, coordonnées les plus longues : l'URL tient dans le tampon du firmware
+    const std::string far = "\"lat\": -89.9999, \"lon\": -179.9999}";
     std::string many = "{\"cities\": [";
-    for (size_t i = 0; i < kMaxCities; ++i)
-        many += std::string(i ? "," : "") + "{\"name\": \"V\", \"lat\": -89.9999, \"lon\": -179.9999}";
+    for (size_t i = 0; i < kMaxCities; ++i) many += std::string(i ? "," : "") + "{\"name\": \"V" + char('a' + i) + "\", " + far;
+    many += "], \"random\": [";
+    for (size_t i = 0; i < 3; ++i) many += std::string(i ? "," : "") + "{\"name\": \"R" + char('a' + i) + "\", " + far;
     many += "]}";
     TEST_ASSERT_EQUAL(kMaxCities, load_cities(many.c_str(), many.size()));
-    set_random_place(0, -89.9999f, -179.9999f);
-    set_random_place(1, -89.9999f, -179.9999f);
+    TEST_ASSERT_EQUAL(kMaxPlaces, place_count());
     TEST_ASSERT_GREATER_THAN(0, build_url(url, sizeof(url)));
 }
 
@@ -171,9 +195,6 @@ void test_parse_two_cities() {
     TEST_ASSERT_EQUAL(71, out[0].code);
     TEST_ASSERT_FALSE(out[0].is_day);
     TEST_ASSERT_EQUAL(3600, out[0].utc_offset_s);
-    TEST_ASSERT_EQUAL_FLOAT(46.3f, out[0].lat);
-    TEST_ASSERT_EQUAL_FLOAT(7.54f, out[0].lon);
-    TEST_ASSERT_EQUAL_FLOAT(651.0f, out[0].elevation);
     TEST_ASSERT_EQUAL_FLOAT(3.1f, out[0].temp_max);
     TEST_ASSERT_EQUAL_FLOAT(-3.2f, out[0].temp_min);
     TEST_ASSERT_EQUAL(2, out[0].hourly_count);
@@ -182,8 +203,21 @@ void test_parse_two_cities() {
     TEST_ASSERT_TRUE(out[1].valid);
     TEST_ASSERT_EQUAL_FLOAT(1015.0f, out[1].pressure);
     TEST_ASSERT_EQUAL(3, out[1].hourly_count);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, out[1].elevation);  // absente : 0
     TEST_ASSERT_FALSE(out[2].valid);  // ville absente de la réponse
+}
+
+// Chaque relevé note les villes tirées, pour que l'écran affiche le bon nom
+void test_parse_marks_drawn_cities() {
+    const uint32_t r[kRandomPlaces] = {2, 0};  // Le Caire, puis Tokyo
+    pick_random_places(r);
+    std::string json = "[";
+    for (int i = 0; i < 8; ++i) json += std::string(i ? "," : "") + R"({"current":{"temperature_2m":1.5}})";
+    json += "]";
+    CityWeather out[kMaxPlaces];
+    TEST_ASSERT_EQUAL(8, parse(json.c_str(), json.size(), out));
+    TEST_ASSERT_EQUAL(-1, out[5].pool);
+    TEST_ASSERT_EQUAL(2, out[6].pool);  // Le Caire (Paris, doublon, et la ville invalide sont écartés)
+    TEST_ASSERT_EQUAL(0, out[7].pool);
 }
 
 void test_parse_rejects_garbage() {
@@ -203,13 +237,14 @@ int main(int, char **) {
     RUN_TEST(test_load_cities_keeps_list_on_error);
     RUN_TEST(test_load_cities_skips_invalid_and_caps);
     RUN_TEST(test_config_file_loads);
-    RUN_TEST(test_places_after_cities);
-    RUN_TEST(test_random_point);
-    RUN_TEST(test_coords_name);
+    RUN_TEST(test_random_pool);
+    RUN_TEST(test_pick_random_places);
+    RUN_TEST(test_small_pool);
     RUN_TEST(test_describe_known_and_unknown_codes);
     RUN_TEST(test_cardinal);
     RUN_TEST(test_url_has_all_places);
     RUN_TEST(test_parse_two_cities);
+    RUN_TEST(test_parse_marks_drawn_cities);
     RUN_TEST(test_parse_rejects_garbage);
     return UNITY_END();
 }

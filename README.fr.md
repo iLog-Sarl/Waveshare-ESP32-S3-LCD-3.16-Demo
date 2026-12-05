@@ -31,13 +31,13 @@ continuent d'être mises à jour, et clic / double clic fonctionnent toujours.
 
 1. **Météo du monde** : Veyras, Paris, Londres, New York, Pékin, Rasht ; la liste se
    change dans [config/cities.json](config/cities.json) (voir
-   [Villes de la météo](#villes-de-la-météo)). Puis **2 points tirés au hasard sur le
-   globe**, renouvelés à chaque relevé.
-   Une carte par lieu : pictogramme **animé** dessiné en primitives LVGL (soleil qui
+   [Villes de la météo](#villes-de-la-météo)). Puis **2 villes connues tirées au sort**
+   parmi une centaine, renouvelées à chaque relevé.
+   Une carte par ville : pictogramme **animé** dessiné en primitives LVGL (soleil qui
    tourne, nuages qui dérivent, pluie, neige, éclairs, brouillard, lune et étoiles la nuit),
    fond en dégradé selon le temps, température, ressenti, min/max, heure locale de la
    ville, humidité, vent avec flèche orientée, pression, courbe des 24 prochaines heures.
-   **Lieu suivant toutes les 5 s (3,75 s avec 8 lieux) ou au clic, en glissant** (une barre
+   **Ville suivante toutes les 5 s (3,75 s avec 8 villes) ou au clic, en glissant** (une barre
    bleue en bas montre le temps restant) ; chaque passage commence par la première ville.
    Données Open-Meteo (sans clé), toutes les 10 min.
 2. **Accélération & gyroscope** (QMI8658, 100 Hz) :
@@ -91,13 +91,18 @@ l'éditeur de liens xtensa échoue sur le chemin du projet, qui contient un acce
 
 ## Villes de la météo
 
-La liste est dans **[config/cities.json](config/cities.json)** :
+Les listes sont dans **[config/cities.json](config/cities.json)** : `cities`, les villes
+fixes, et `random`, le réservoir du tirage au sort (106 villes connues du monde entier) :
 
 ```json
 {
   "cities": [
-    { "name": "Veyras",   "country": "Suisse",      "lat": 46.3021, "lon":   7.5362 },
-    { "name": "Paris",    "country": "France",      "lat": 48.8566, "lon":   2.3522 },
+    { "name": "Veyras",   "country": "Suisse",      "lat":  46.3021, "lon":   7.5362 },
+    { "name": "Paris",    "country": "France",      "lat":  48.8566, "lon":   2.3522 },
+    …
+  ],
+  "random": [
+    { "name": "Rome",     "country": "Italie",      "lat":  41.8919, "lon":  12.5113 },
     …
   ]
 }
@@ -106,24 +111,25 @@ La liste est dans **[config/cities.json](config/cities.json)** :
 - `name` : nom affiché (obligatoire) ; `country` : pays, affiché sous le nom
   (facultatif) ; `lat` / `lon` : coordonnées en degrés décimaux (nord et est positifs),
   envoyées à Open-Meteo, qui en déduit aussi le fuseau horaire de la ville.
-- Les villes s'affichent dans l'ordre du fichier ; la première ouvre chaque passage sur
-  le tableau.
-- 8 villes au plus (les suivantes sont ignorées). Nom et pays de 31 octets au plus (une
+- Les villes fixes s'affichent dans l'ordre du fichier ; la première ouvre chaque passage
+  sur le tableau.
+- 8 villes fixes au plus (les suivantes sont ignorées). Nom et pays de 31 octets au plus (une
   lettre accentuée en compte 2), sinon ils sont tronqués ; des noms courts tiennent mieux
   sur la carte.
-- **2 points au hasard** suivent les villes, tirés à nouveau à chaque relevé (toutes les
-  10 min, ou commande série `w`). Le tirage est uniforme sur le globe (environ 7 sur 10
-  tombent donc en mer), avec le générateur aléatoire matériel de l'ESP32. La carte porte
-  les coordonnées, en degrés entiers pour que le nom tienne à côté de la colonne de droite
-  (« 23° S · 151° O »), avec l'altitude (0 m en mer) et l'heure locale du fuseau donné par
-  Open-Meteo (décalage UTC en mer). Le nom vient du même relevé que la météo affichée :
-  les deux vont toujours ensemble.
-- Temps par lieu : 5 s, réduit pour que tous les lieux tiennent dans les 30 s du tableau
-  (3,75 s pour 6 villes + 2 points, 3 s pour 8 + 2).
+- **2 villes tirées dans `random`** suivent les villes fixes, tirées à nouveau à chaque
+  relevé (toutes les 10 min, ou commande série `w`), deux différentes à chaque fois, avec
+  le générateur aléatoire matériel de l'ESP32. Leurs points dans l'indicateur sont creux.
+  Une ville du réservoir qui est aussi une ville fixe est écartée ; 200 villes au plus
+  dans le réservoir. Le nom affiché vient du même relevé que la météo : les deux vont
+  toujours ensemble. En 36 px, un nom doit rester sous ~268 px pour ne pas toucher la
+  colonne de droite (« Johannesburg » fait 265 px).
+- Temps par ville : 5 s, réduit pour que toutes les villes tiennent dans les 30 s du
+  tableau (3,75 s pour 6 + 2 villes, 3 s pour 8 + 2).
 - Le fichier est **embarqué dans le firmware à la compilation**
   (`board_build.embed_txtfiles` dans `platformio.ini`) : après une modification, téléverser
   à nouveau. Au démarrage, le journal série liste les villes lues
-  (`[meteo] 6 ville(s) lue(s) dans config/cities.json : Veyras, Paris, …`). Une ville sans
+  (`[meteo] 6 ville(s) lue(s) dans config/cities.json : Veyras, Paris, … ; 106 pour le
+  tirage au sort`). Une ville sans
   nom ou aux coordonnées invalides est ignorée ; si le fichier est illisible, le tableau
   n'affiche que Veyras et le journal le signale (`[meteo] ERREUR`).
 - `pio test -e native` vérifie aussi que le fichier livré se lit.
@@ -198,7 +204,7 @@ src/
   net/wifi_recovery.*     délais du point d'accès de récupération (testable sur PC)
   net/wifi_store.*        réseaux enregistrés : ordre, réseau par défaut, JSON (testable sur PC)
   net/portal_page.*       page de réglage du point d'accès (testable sur PC)
-  weather/weather.*       liste des villes, points au hasard, codes WMO, analyse JSON (testable sur PC)
+  weather/weather.*       listes des villes, tirage au sort, codes WMO, analyse JSON (testable sur PC)
   ui/                     thème, pictogrammes animés, les trois tableaux
   fonts/                  police Montserrat embarquée (générée)
 config/cities.json        villes de la météo (embarqué dans le firmware)
@@ -235,7 +241,7 @@ test/                     tests Unity sur PC : pio test -e native
   `b` cause du dernier redémarrage, `d` toutes les 2 s : latence des interruptions du cœur 1
   (sonde à 4 kHz) et charge du rendu (part du cœur 1, plus long passage, pixels recopiés),
   `p` durée d'une recopie PSRAM → SRAM, comparée au budget par tampon, `a` point d'accès
-  Wi-Fi tout de suite, `w` relevé météo tout de suite (nouveaux points au hasard). Une
+  Wi-Fi tout de suite, `w` relevé météo tout de suite (nouveau tirage au sort). Une
   erreur interne de LVGL appelle
   `abort()` : redémarrage avec trace plutôt qu'écran figé. Sous Windows, ouvrir le port
   avec DTR/RTS actifs (réglage par défaut de pyserial) peut redémarrer la carte.
@@ -287,16 +293,17 @@ réseau par défaut était absent : « pas de connexion » au bout de 15 s, puis
 connexion à l'autre réseau enregistré. Connecté depuis une minute → « réseau par défaut,
 liste enregistrée ».
 
-Points au hasard (2026-12-05), vérifié au journal série : 8 lieux reçus (12 Ko), les 8
-affichés dans les 30 s, nouveau tirage à chaque relevé (commande `w`), fuseaux cohérents
-avec la longitude (154° E → UTC+10, 24° O → UTC-2).
+Villes tirées au sort (2026-12-05), vérifié au journal série : 106 villes du réservoir
+lues, météo des 8 villes reçue (12 Ko), les 8 affichées dans les 30 s, deux villes
+différentes à chaque relevé (commande `w` : Panama et Lisbonne, puis São Paulo et
+San Francisco, puis Stockholm et Tunis).
 
 Reste à regarder à l'écran :
 
 - page de réglage avec un téléphone (portail captif, essai d'un mauvais mot de passe,
   puis du bon), encadré du point d'accès sur la page Wi-Fi ;
 - l'image au moment où un autre réseau devient celui par défaut (écriture en flash) ;
-- cartes des points au hasard : coordonnées à côté de la colonne de droite ;
+- cartes des villes tirées (noms longs à côté de la colonne de droite) et points creux ;
 - sens du paysage (argument de `lvgl_port_init()`) ;
 - orientation des axes de l'IMU par rapport à l'écran : si la bulle part du mauvais côté,
   ajuster `kScreenRightAxis/Sign` et `kScreenUpAxis/Sign` dans `src/ui/screen_motion.cpp`.

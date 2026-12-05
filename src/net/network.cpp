@@ -436,12 +436,10 @@ void try_pending() {
 // ---------- Météo ----------
 
 bool fetch_weather() {
-    // Nouveaux points au hasard à chaque relevé (esp_random : vrai hasard, radio active)
-    for (size_t k = 0; k < weather::kRandomPlaces; ++k) {
-        float lat, lon;
-        weather::random_point(esp_random(), esp_random(), lat, lon);
-        weather::set_random_place(k, lat, lon);
-    }
+    // Nouvelles villes tirées au sort à chaque relevé (esp_random : vrai hasard, radio active)
+    uint32_t r[weather::kRandomPlaces];
+    for (uint32_t &x : r) x = esp_random();
+    weather::pick_random_places(r);
     char url[640];
     if (!weather::build_url(url, sizeof(url))) return false;
 
@@ -470,12 +468,11 @@ bool fetch_weather() {
             xSemaphoreGive(s_weather_mutex);
             ok = true;
         }
-        Serial.printf("[net] Météo : %u lieux, %u octets ; au hasard :", (unsigned)n, (unsigned)body.length());
+        Serial.printf("[net] Météo : %u villes, %u octets ; tirées au sort :", (unsigned)n, (unsigned)body.length());
         for (size_t i = weather::city_count(); i < weather::place_count(); ++i) {
-            char name[32];
             const weather::CityWeather &w = fresh[i];
-            if (w.valid) Serial.printf(" %s (%ld m, UTC%+ld)", weather::coords_name(w.lat, w.lon, name, sizeof(name)),
-                                       lroundf(w.elevation), static_cast<long>(w.utc_offset_s / 3600));
+            const weather::City &c = weather::pool_city(w.pool);
+            if (w.valid) Serial.printf(" %s (%s, UTC%+ld)", c.name, c.country, static_cast<long>(w.utc_offset_s / 3600));
         }
         Serial.println();
         delete[] fresh;

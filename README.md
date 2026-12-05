@@ -32,12 +32,12 @@ click / double click still work.
 
 1. **World weather**: Veyras, Paris, London, New York, Beijing, Rasht; the list is
    edited in [config/cities.json](config/cities.json) (see [Weather cities](#weather-cities)).
-   Then **2 random points on the globe**, drawn again at every update.
-   One card per place: **animated** icon drawn with LVGL primitives (spinning sun, drifting
+   Then **2 well-known cities drawn at random** from about a hundred, drawn again at every
+   update. One card per city: **animated** icon drawn with LVGL primitives (spinning sun, drifting
    clouds, rain, snow, lightning, fog, moon and stars at night), gradient background
    matching the weather, temperature, feels-like, min/max, the city's local time, humidity,
    wind with a direction arrow, pressure, and a chart of the next 24 hours.
-   **Next place every 5 s (3.75 s with 8 places) or on click, with a slide** (a blue bar at
+   **Next city every 5 s (3.75 s with 8 cities) or on click, with a slide** (a blue bar at
    the bottom shows the time left); every visit starts with the first city. Data from
    Open-Meteo (no API key), every 10 min.
 2. **Acceleration & gyroscope** (QMI8658, 100 Hz):
@@ -91,13 +91,18 @@ fails on the project path, which contains an accented character (« Démos »).
 
 ## Weather cities
 
-The list lives in **[config/cities.json](config/cities.json)**:
+The lists live in **[config/cities.json](config/cities.json)**: `cities`, the fixed cities,
+and `random`, the pool of the random draw (106 well-known cities across the world):
 
 ```json
 {
   "cities": [
-    { "name": "Veyras",   "country": "Suisse",      "lat": 46.3021, "lon":   7.5362 },
-    { "name": "Paris",    "country": "France",      "lat": 48.8566, "lon":   2.3522 },
+    { "name": "Veyras",   "country": "Suisse",      "lat":  46.3021, "lon":   7.5362 },
+    { "name": "Paris",    "country": "France",      "lat":  48.8566, "lon":   2.3522 },
+    …
+  ],
+  "random": [
+    { "name": "Rome",     "country": "Italie",      "lat":  41.8919, "lon":  12.5113 },
     …
   ]
 }
@@ -106,21 +111,22 @@ The list lives in **[config/cities.json](config/cities.json)**:
 - `name`: name shown on screen (required); `country`: shown under the name (optional);
   `lat` / `lon`: decimal degrees (north and east positive), sent to Open-Meteo, which also
   derives the city's time zone from them.
-- Cities are shown in file order; the first one opens every visit to the screen.
-- At most 8 cities (the rest are ignored). Name and country up to 31 bytes each (an
+- Fixed cities are shown in file order; the first one opens every visit to the screen.
+- At most 8 fixed cities (the rest are ignored). Name and country up to 31 bytes each (an
   accented letter counts as 2), otherwise they are truncated; short names fit the card
   better.
-- **2 random points** follow the cities, drawn again at every update (every 10 min, or
-  serial command `w`). The draw is uniform over the globe (so about 7 in 10 land at sea),
-  with the ESP32's hardware random generator. The card is named after the coordinates,
-  in whole degrees so the name fits next to the right column (« 23° S · 151° O »), with the
-  altitude (0 m at sea) and the local time from the time zone Open-Meteo gives (UTC offset
-  at sea). The name comes from the same reading as the weather shown, so they always match.
-- Time per place: 5 s, shortened so that every place fits in the screen's 30 s (3.75 s for
-  6 cities + 2 points, 3 s for 8 + 2).
+- **2 cities drawn from `random`** follow the fixed cities, drawn again at every update
+  (every 10 min, or serial command `w`), two different ones each time, with the ESP32's
+  hardware random generator. Their dots in the indicator are hollow. A pool city that is
+  also a fixed city is left out; at most 200 cities in the pool. The name shown comes from
+  the same reading as the weather, so they always match. At 36 px, a name must stay under
+  about 268 px to keep clear of the right column (« Johannesburg » is 265 px).
+- Time per city: 5 s, shortened so that every city fits in the screen's 30 s (3.75 s for
+  6 + 2 cities, 3 s for 8 + 2).
 - The file is **embedded in the firmware at build time** (`board_build.embed_txtfiles` in
   `platformio.ini`): upload again after editing it. At startup the serial log lists the
-  cities read (`[meteo] 6 ville(s) lue(s) dans config/cities.json : Veyras, Paris, …`).
+  cities read (`[meteo] 6 ville(s) lue(s) dans config/cities.json : Veyras, Paris, … ;
+  106 pour le tirage au sort`).
   A city with no name or invalid coordinates is skipped; if the file cannot be read, the
   screen shows Veyras only and the log says so (`[meteo] ERREUR`).
 - `pio test -e native` also checks that the shipped file loads.
@@ -193,7 +199,7 @@ src/
   net/wifi_recovery.*     recovery access point timing (testable on PC)
   net/wifi_store.*        saved networks: order, default network, JSON (testable on PC)
   net/portal_page.*       access point settings page (testable on PC)
-  weather/weather.*       city list, random points, WMO codes, JSON parsing (testable on PC)
+  weather/weather.*       city lists, random draw, WMO codes, JSON parsing (testable on PC)
   ui/                     theme, animated icons, the three screens
   fonts/                  embedded Montserrat font (generated)
 config/cities.json        weather cities (embedded in the firmware)
@@ -231,7 +237,7 @@ test/                     Unity tests on PC: pio test -e native
   `m` memory, `b` last reset reason, `d` every 2 s: core 1 interrupt latency (4 kHz probe)
   and render load (share of core 1, longest pass, pixels copied), `p` duration of a
   PSRAM → SRAM copy, compared with the per-buffer budget, `a` Wi-Fi access point at once,
-  `w` weather reading at once (new random points). An internal LVGL error calls
+  `w` weather reading at once (new random draw). An internal LVGL error calls
   `abort()`: reboot with a backtrace rather than a frozen screen. On Windows, opening the
   port with DTR/RTS asserted (pyserial's default) may reset the board.
 - **TrueType font** (TinyTTF): LVGL's built-in fonts have no accented characters
@@ -279,16 +285,17 @@ Saved networks (2026-12-05), checked in the serial log with a temporary build wh
 absent network was the default: « pas de connexion » after 15 s, then scan and the other
 saved network connected. Connected for a minute → « réseau par défaut, liste enregistrée ».
 
-Random places (2026-12-05), checked in the serial log: 8 places received (12 KB), all
-8 shown within the 30 s, a new draw at every reading (command `w`), time zones consistent
-with the longitude (154° E → UTC+10, 24° O → UTC-2).
+Random cities (2026-12-05), checked in the serial log: 106 pool cities read, weather for
+8 cities received (12 KB), all 8 shown within the 30 s, two different cities at every
+reading (command `w`: Panama and Lisbon, then São Paulo and San Francisco, then Stockholm
+and Tunis).
 
 Still to check on the display:
 
 - settings page with a phone (captive portal, a wrong password, then the right one), and
   the access point box on the Wi-Fi page;
 - the image at the moment another network becomes the default (flash write);
-- the random places' cards: coordinates next to the right column;
+- the drawn cities' cards (long names next to the right column) and the hollow dots;
 - landscape orientation (argument of `lvgl_port_init()`);
 - orientation of the IMU axes relative to the display: if the bubble moves the wrong way,
   adjust `kScreenRightAxis/Sign` and `kScreenUpAxis/Sign` in `src/ui/screen_motion.cpp`.

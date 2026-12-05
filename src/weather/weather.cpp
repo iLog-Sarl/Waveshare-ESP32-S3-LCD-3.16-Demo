@@ -5,6 +5,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
+#include <utility>
+#include <vector>
+
 namespace weather {
 
 Condition describe(int code) {
@@ -52,9 +56,12 @@ City s_cities[kMaxCities] = {[] {
     return c;
 }()};
 size_t s_city_count = 1;
-City s_random[kRandomPlaces];  // points au hasard (tirés par la tâche réseau)
+std::vector<City> s_pool;           // réservoir du tirage (fixé au démarrage)
+size_t s_pick[kRandomPlaces] = {};  // villes tirées : index dans s_pool
 
-const City &place(size_t i) { return i < s_city_count ? s_cities[i] : s_random[i - s_city_count]; }
+size_t random_count() { return std::min(kRandomPlaces, s_pool.size()); }
+
+const City &place(size_t i) { return i < s_city_count ? s_cities[i] : s_pool[s_pick[i - s_city_count]]; }
 
 // Copie tronquée à size - 1 octets, sans couper un caractère UTF-8 en deux
 void copy_text(char *dst, size_t size, const char *src) {
@@ -66,6 +73,19 @@ void copy_text(char *dst, size_t size, const char *src) {
     }
 }
 
+// Lit une ville ; faux si elle est à ignorer (sans nom, coordonnées invalides)
+bool read_city(JsonObjectConst c, City &out) {
+    const char *name = c["name"];
+    if (!name || !*name || !c["lat"].is<float>() || !c["lon"].is<float>()) return false;
+    const float lat = c["lat"], lon = c["lon"];
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return false;
+    copy_text(out.name, sizeof(out.name), name);
+    copy_text(out.country, sizeof(out.country), c["country"]);
+    out.lat = lat;
+    out.lon = lon;
+    return true;
+}
+
 }  // namespace
 
 size_t load_cities(const char *json, size_t len) {
@@ -75,19 +95,23 @@ size_t load_cities(const char *json, size_t len) {
     size_t n = 0;
     for (JsonObjectConst c : doc["cities"].as<JsonArrayConst>()) {
         if (n >= kMaxCities) break;
-        const char *name = c["name"];
-        if (!name || !*name || !c["lat"].is<float>() || !c["lon"].is<float>()) continue;
-        const float lat = c["lat"], lon = c["lon"];
-        if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
-        copy_text(loaded[n].name, sizeof(loaded[n].name), name);
-        copy_text(loaded[n].country, sizeof(loaded[n].country), c["country"]);
-        loaded[n].lat = lat;
-        loaded[n].lon = lon;
-        ++n;
+        if (read_city(c, loaded[n])) ++n;
     }
     if (n == 0) return 0;
+
+    std::vector<City> pool;
+    for (JsonObjectConst c : doc["random"].as<JsonArrayConst>()) {
+        if (pool.size() >= kMaxPool) break;
+        City p;
+        if (!read_city(c, p)) continue;
+        const bool fixed = std::any_of(loaded, loaded + n, [&](const City &f) { return strcmp(f.name, p.name) == 0; });
+        if (!fixed) pool.push_back(p);
+    }
+
     for (size_t i = 0; i < n; ++i) s_cities[i] = loaded[i];
     s_city_count = n;
+    s_pool = std::move(pool);
+    for (size_t k = 0; k < kRandomPlaces; ++k) s_pick[k] = k;  // avant le premier tirage
     return n;
 }
 
@@ -95,28 +119,26 @@ size_t city_count() { return s_city_count; }
 
 const City &city(size_t index) { return s_cities[index < s_city_count ? index : 0]; }
 
-size_t place_count() { return s_city_count + kRandomPlaces; }
+size_t pool_size() { return s_pool.size(); }
+
+const City &pool_city(size_t index) { return index < s_pool.size() ? s_pool[index] : s_cities[0]; }
+
+size_t place_count() { return s_city_count + random_count(); }
 
 bool is_random(size_t place) { return place >= s_city_count; }
 
-void random_point(uint32_t r1, uint32_t r2, float &lat, float &lon) {
-    constexpr double kPi = 3.14159265358979323846;
-    const double u = r1 / 4294967296.0, v = r2 / 4294967296.0;  // [0, 1)
-    lat = static_cast<float>(asin(2.0 * u - 1.0) * 180.0 / kPi);  // sin(lat) uniforme
-    lon = static_cast<float>(v * 360.0 - 180.0);
-    if (lon >= 180.0f) lon -= 360.0f;  // 179,99999… arrondi à 180 en float
-}
-
-void set_random_place(size_t k, float lat, float lon) {
-    if (k >= kRandomPlaces) return;
-    s_random[k].lat = lat;
-    s_random[k].lon = lon;
-}
-
-const char *coords_name(float lat, float lon, char *out, size_t size) {
-    snprintf(out, size, "%ld° %s · %ld° %s", lroundf(fabsf(lat)), lat < 0 ? "S" : "N",
-             lroundf(fabsf(lon)), lon < 0 ? "O" : "E");
-    return out;
+void pick_random_places(const uint32_t r[kRandomPlaces]) {
+    const size_t n = s_pool.size();
+    size_t taken[kRandomPlaces];
+    for (size_t k = 0; k < random_count(); ++k) {
+        size_t idx = r[k] % (n - k);  // rang parmi les villes pas encore prises
+        std::sort(taken, taken + k);
+        for (size_t j = 0; j < k; ++j) {
+            if (idx >= taken[j]) ++idx;
+        }
+        taken[k] = idx;
+        s_pick[k] = idx;
+    }
 }
 
 size_t build_url(char *buf, size_t size) {
@@ -152,9 +174,6 @@ bool parse_one(JsonObjectConst o, CityWeather &w) {
     w.code = cur["weather_code"] | 0;
     w.is_day = (cur["is_day"] | 1) != 0;
     w.utc_offset_s = o["utc_offset_seconds"] | 0;
-    w.lat = o["latitude"] | 0.0f;
-    w.lon = o["longitude"] | 0.0f;
-    w.elevation = o["elevation"] | 0.0f;
 
     JsonArrayConst tmax = o["daily"]["temperature_2m_max"];
     JsonArrayConst tmin = o["daily"]["temperature_2m_min"];
@@ -178,9 +197,6 @@ size_t parse(const char *json, size_t len, CityWeather out[kMaxPlaces]) {
     JsonDocument filter;
     JsonObject f = filter[0].to<JsonObject>();
     f["utc_offset_seconds"] = true;
-    f["latitude"] = true;
-    f["longitude"] = true;
-    f["elevation"] = true;
     f["current"] = true;
     f["hourly"]["temperature_2m"] = true;
     f["daily"]["temperature_2m_max"] = true;
@@ -195,9 +211,11 @@ size_t parse(const char *json, size_t len, CityWeather out[kMaxPlaces]) {
     if (doc.is<JsonArrayConst>()) {
         JsonArrayConst arr = doc.as<JsonArrayConst>();
         for (size_t i = 0; i < place_count() && i < arr.size(); ++i) {
+            out[i].pool = is_random(i) ? static_cast<int16_t>(s_pick[i - s_city_count]) : -1;
             if (parse_one(arr[i], out[i])) ++count;
         }
     } else if (doc.is<JsonObjectConst>()) {  // un seul lieu : objet au lieu d'un tableau
+        out[0].pool = -1;
         if (parse_one(doc.as<JsonObjectConst>(), out[0])) ++count;
     }
     return count;

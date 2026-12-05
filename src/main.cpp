@@ -33,7 +33,7 @@ void load_cities() {
     }
     Serial.printf("[meteo] %u ville(s) lue(s) dans config/cities.json :", static_cast<unsigned>(n));
     for (size_t i = 0; i < n; ++i) Serial.printf("%s %s", i ? "," : "", weather::city(i).name);
-    Serial.println();
+    Serial.printf(" ; %u pour le tirage au sort\n", static_cast<unsigned>(weather::pool_size()));
 }
 
 void print_memory(const char *when) {
@@ -116,7 +116,7 @@ void setup() {
     Serial.println("[diag] commandes série : n = tableau suivant, c = clic, l = appui long, "
                    "f = moniteur LVGL, m = mémoire, b = cause du redémarrage, d = latences et charge du rendu "
                    "toutes les 2 s, p = recopie PSRAM, a = point d'accès WiFi tout de suite, "
-                   "w = relevé météo tout de suite (nouveaux points au hasard)");
+                   "w = relevé météo tout de suite (nouveau tirage au sort)");
 }
 
 void loop() {
