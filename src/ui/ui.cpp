@@ -14,10 +14,13 @@ namespace {
 constexpr int kScreenCount = 3;
 constexpr uint32_t kScreenAnimMs = 450;
 constexpr uint8_t kBrightness[] = {100, 50, 20};
+// Sans action sur le bouton pendant ce délai, le tableau suivant s'affiche
+constexpr uint32_t kIdleNextScreenMs = 30 * 1000;
 
 Screen *s_screens[kScreenCount] = {};
 int s_current = 0;
 lv_obj_t *s_toast = nullptr;
+uint32_t s_last_activity_ms = 0;  // dernière action sur le bouton ou dernier changement de tableau
 
 void style_screen(lv_obj_t *scr) {
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
@@ -73,16 +76,16 @@ void build_header(Screen *s, int index) {
     }
     set_dots(s, index, false);
 
-    // À droite : heure puis logo Wi-Fi. Rangée calée sur le bord droit : le logo
-    // reste en place quand la largeur de l'heure change (« --:--:-- » → chiffres).
-    lv_obj_t *status = make_box(hdr);
-    lv_obj_set_size(status, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(status, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(status, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(status, 14, 0);
-    lv_obj_align(status, LV_ALIGN_RIGHT_MID, -16, 0);
-    s->clock_label = make_label(status, f.s18, color::text(), "--:--:--");
-    s->wifi_label = make_label(status, f.s18, color::muted(), LV_SYMBOL_WIFI);
+    // À droite : heure puis logo Wi-Fi, tous deux calés sur le bord droit de
+    // l'en-tête. L'heure garde son bord droit quand sa largeur change
+    // (« --:--:-- » → chiffres) ; le logo ne bouge pas.
+    // (Une rangée flex à taille automatique coupait l'heure à l'écran.)
+    s->wifi_label = make_label(hdr, f.s18, color::muted(), LV_SYMBOL_WIFI);
+    lv_obj_align(s->wifi_label, LV_ALIGN_RIGHT_MID, -16, 0);
+    lv_point_t wifi;
+    lv_text_get_size(&wifi, LV_SYMBOL_WIFI, f.s18, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    s->clock_label = make_label(hdr, f.s18, color::text(), "--:--:--");
+    lv_obj_align(s->clock_label, LV_ALIGN_RIGHT_MID, -(16 + wifi.x + 14), 0);
 }
 
 void refresh_header(Screen *s) {
@@ -110,10 +113,13 @@ void refresh_header(Screen *s) {
     lv_obj_set_style_text_opa(s->wifi_label, opa, 0);
 }
 
+void next_screen(bool automatic);
+
 void timer_1s(lv_timer_t *) {
     Screen *s = s_screens[s_current];
     refresh_header(s);
     s->tick_1s();
+    if (lv_tick_elaps(s_last_activity_ms) >= kIdleNextScreenMs) next_screen(true);
 }
 
 // Vide la file de la tâche du bouton (échantillonnage indépendant du rendu)
@@ -122,7 +128,8 @@ void timer_button(lv_timer_t *) {
     while (input::button_poll(ev)) ui_handle(ev);
 }
 
-void next_screen() {
+void next_screen(bool automatic) {
+    s_last_activity_ms = lv_tick_get();  // chaque tableau reste au moins kIdleNextScreenMs
     Screen *from = s_screens[s_current];
     const int prev = s_current;
     s_current = (s_current + 1) % kScreenCount;
@@ -133,7 +140,7 @@ void next_screen() {
     refresh_header(to);
     lv_screen_load_anim(to->screen, LV_SCR_LOAD_ANIM_MOVE_TOP, kScreenAnimMs, 0, false);
     to->on_show();
-    Serial.printf("[ui] tableau : %s\n", to->title());
+    Serial.printf("[ui] tableau : %s%s\n", to->title(), automatic ? " (aucune action depuis 30 s)" : "");
 }
 
 void cycle_brightness() {
@@ -184,14 +191,16 @@ void ui_init() {
     s_screens[0]->on_show();
     refresh_header(s_screens[0]);
 
+    s_last_activity_ms = lv_tick_get();
     lv_timer_create(timer_1s, 1000, nullptr);
     lv_timer_create(timer_button, 10, nullptr);
 }
 
 void ui_handle(input::ButtonEvent ev) {
+    if (ev != input::ButtonEvent::None) s_last_activity_ms = lv_tick_get();
     switch (ev) {
         case input::ButtonEvent::Click: s_screens[s_current]->on_click(); break;
-        case input::ButtonEvent::DoubleClick: next_screen(); break;
+        case input::ButtonEvent::DoubleClick: next_screen(false); break;
         case input::ButtonEvent::LongPress: cycle_brightness(); break;
         default: break;
     }

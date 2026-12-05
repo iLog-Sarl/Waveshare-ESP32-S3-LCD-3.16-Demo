@@ -21,6 +21,9 @@ Un seul bouton : **BOOT**.
 | double clic | tableau suivant (glissement vertical) |
 | appui long (0,8 s) | luminosité 100 % → 50 % → 20 % |
 
+Sans action sur le bouton pendant **30 s**, le tableau suivant s'affiche (le décompte
+repart à chaque clic et à chaque changement de tableau).
+
 1. **Météo du monde** : Sierre, Paris, Londres, New York, Pékin, Téhéran.
    Une carte par ville : pictogramme **animé** dessiné en primitives LVGL (soleil qui
    tourne, nuages qui dérivent, pluie, neige, éclairs, brouillard, lune et étoiles la nuit),

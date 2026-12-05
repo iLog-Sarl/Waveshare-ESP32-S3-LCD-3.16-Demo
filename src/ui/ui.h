@@ -2,6 +2,7 @@
 //   clic        → action du tableau (météo : ville suivante en glissant)
 //   double clic → tableau suivant
 //   appui long  → luminosité (100 % → 50 % → 20 %)
+// Sans action sur le bouton pendant 30 s, le tableau suivant s'affiche.
 #pragma once
 
 #include <lvgl.h>
