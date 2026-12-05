@@ -151,7 +151,7 @@ saisis sur la page du point d'accès, jusqu'à 8, plus celui de `include/secrets
 
 **Point d'accès de récupération** :
 
-- **Aucun réseau enregistré joignable depuis 5 min** (au démarrage ou après une perte) :
+- **Aucun réseau enregistré joignable depuis 2 min** (au démarrage ou après une perte) :
   la carte ouvre un point d'accès **`DémonstrateurESP32-XXXX`**, où `XXXX` sont les
   4 derniers chiffres de l'adresse MAC (affichée sur la page Wi-Fi du tableau Système).
   Mot de passe : `WIFI_AP_PASSWORD` dans `include/secrets.h` (« demonstrateur » sans ce
@@ -241,7 +241,8 @@ test/                     tests Unity sur PC : pio test -e native
   `b` cause du dernier redémarrage, `d` toutes les 2 s : latence des interruptions du cœur 1
   (sonde à 4 kHz) et charge du rendu (part du cœur 1, plus long passage, pixels recopiés),
   `p` durée d'une recopie PSRAM → SRAM, comparée au budget par tampon, `a` point d'accès
-  Wi-Fi tout de suite, `w` relevé météo tout de suite (nouveau tirage au sort). Une
+  Wi-Fi tout de suite, `w` relevé météo tout de suite (nouveau tirage au sort), `s` réseaux Wi-Fi vus par la
+  carte (2,4 GHz seulement). Une
   erreur interne de LVGL appelle
   `abort()` : redémarrage avec trace plutôt qu'écran figé. Sous Windows, ouvrir le port
   avec DTR/RTS actifs (réglage par défaut de pyserial) peut redémarrer la carte.
@@ -298,10 +299,24 @@ lues, météo des 8 villes reçue (12 Ko), les 8 affichées dans les 30 s, deux 
 différentes à chaque relevé (commande `w` : Panama et Lisbonne, puis São Paulo et
 San Francisco, puis Stockholm et Tunis).
 
+Point d'accès de récupération, déclenchement réel (2026-12-05), avec un firmware d'essai
+dont le seul réseau enregistré n'existe pas : point d'accès ouvert à 120,8 s (2 min),
+retest une minute plus tard (aucun réseau enregistré visible) ; la page a ensuite servi
+depuis un téléphone : le réseau saisi était introuvable, et la page l'a dit (« réseau
+introuvable »). La commande `s` a montré qu'il ne fait pas partie des 4 réseaux que la
+carte voit en 2,4 GHz.
+
+Latence des interruptions de l'écran par tableau (2026-12-05, commande `d`, budget
+1,13 ms) : Météo et Système surtout sous 1 ms ; le tableau Accélération est à la limite
+(médiane 1,14 ms, max 1,22 ms) sans point d'accès, et a atteint 1,68 ms avec le point
+d'accès ouvert.
+
 Reste à regarder à l'écran :
 
-- page de réglage avec un téléphone (portail captif, essai d'un mauvais mot de passe,
-  puis du bon), encadré du point d'accès sur la page Wi-Fi ;
+- page de réglage avec un téléphone : un réseau que la carte voit, un mauvais mot de
+  passe, puis le bon (le cas « réseau introuvable » a été vu), encadré du point d'accès
+  sur la page Wi-Fi ;
+- l'image sur le tableau Accélération (latence à la limite du budget, voir plus haut) ;
 - l'image au moment où un autre réseau devient celui par défaut (écriture en flash) ;
 - cartes des villes tirées (noms longs à côté de la colonne de droite) et points creux ;
 - sens du paysage (argument de `lvgl_port_init()`) ;

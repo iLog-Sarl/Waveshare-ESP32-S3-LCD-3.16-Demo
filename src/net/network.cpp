@@ -62,6 +62,7 @@ weather::Report s_report;
 volatile bool s_refresh_request = false;
 volatile bool s_ntp_event = false;
 volatile bool s_force_ap = false;
+volatile bool s_scan_request = false;  // commande série s
 volatile bool s_sta_refused = false;  // déconnexion signalée par le pilote depuis le dernier begin()
 
 // Déconnexions du pilote (tâche des événements Arduino). Les départs volontaires
@@ -274,6 +275,22 @@ std::vector<std::string> scan_networks() {
     }
     s_visible.assign(visible.begin(), visible.begin() + std::min(visible.size(), kMaxVisible));
     return visible;
+}
+
+// Liste au journal les réseaux vus (commande série s, diagnostic). La puce ne voit
+// que la bande 2,4 GHz : un réseau en 5 GHz seulement n'apparaît pas.
+void log_scan() {
+    const int16_t n = WiFi.scanNetworks(false, false, false, kScanMsPerChannel);
+    if (n < 0) {
+        Serial.printf("[net] Balayage impossible (%d), réessayer\n", n);
+        return;
+    }
+    Serial.printf("[net] Balayage : %d réseau(x) vu(s), bande 2,4 GHz\n", n);
+    for (int16_t i = 0; i < n; ++i) {
+        Serial.printf("[net]   « %s » %ld dBm, canal %ld%s\n", WiFi.SSID(i).c_str(), static_cast<long>(WiFi.RSSI(i)),
+                      static_cast<long>(WiFi.channel(i)), WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? ", ouvert" : "");
+    }
+    WiFi.scanDelete();
 }
 
 // ---------- Connexion hors point d'accès ----------
@@ -515,6 +532,11 @@ void net_task(void *) {
     uint32_t next_fetch = 0, last_rtc_sync = 0, last_status = 0, connected_since = 0;
 
     for (;;) {
+        if (s_scan_request) {
+            s_scan_request = false;
+            log_scan();
+        }
+
         uint32_t now = millis();
         const bool forced = s_force_ap;
         if (forced) {
@@ -528,7 +550,8 @@ void net_task(void *) {
                 if (forced) {
                     Serial.println("[net] Point d'accès sur demande (commande a)");
                 } else if (!s_nets.empty()) {
-                    Serial.println("[net] Aucun réseau enregistré joignable depuis 5 min : point d'accès");
+                    Serial.printf("[net] Aucun réseau enregistré joignable depuis %u min : point d'accès\n",
+                                  static_cast<unsigned>(kApAfterMs / 60000));
                 }
                 start_ap();
                 break;
@@ -635,5 +658,7 @@ uint32_t weather_version() { return s_report.version; }
 void refresh_weather() { s_refresh_request = true; }
 
 void force_access_point() { s_force_ap = true; }
+
+void scan_to_log() { s_scan_request = true; }
 
 }  // namespace net

@@ -4,7 +4,7 @@
 // Réseaux enregistrés (NVS, voir wifi_store.h) : ceux saisis sur la page du point
 // d'accès et celui de include/secrets.h. Le réseau par défaut est essayé d'abord,
 // puis les autres visibles ; un réseau connecté depuis 1 min devient celui par
-// défaut. Sans réseau joignable pendant 5 min, la carte ouvre un point d'accès
+// défaut. Sans réseau joignable pendant 2 min, la carte ouvre un point d'accès
 // (voir wifi_recovery.h) avec une page de réglage sur http://192.168.4.1.
 #pragma once
 
@@ -46,5 +46,9 @@ void refresh_weather();
 // Ouvre le point d'accès tout de suite, même connecté (commande série a, pour essai :
 // si un réseau enregistré est là, le retest de la minute suivante le retrouve)
 void force_access_point();
+
+// Liste au journal série les réseaux vus (commande série s, diagnostic : la puce ne
+// voit que la bande 2,4 GHz)
+void scan_to_log();
 
 }  // namespace net

@@ -116,7 +116,7 @@ void setup() {
     Serial.println("[diag] commandes série : n = tableau suivant, c = clic, l = appui long, "
                    "f = moniteur LVGL, m = mémoire, b = cause du redémarrage, d = latences et charge du rendu "
                    "toutes les 2 s, p = recopie PSRAM, a = point d'accès WiFi tout de suite, "
-                   "w = relevé météo tout de suite (nouveau tirage au sort)");
+                   "w = relevé météo tout de suite (nouveau tirage au sort), s = réseaux WiFi vus");
 }
 
 void loop() {
@@ -134,6 +134,10 @@ void loop() {
                               static_cast<unsigned long>(millis() / 1000));
                 break;
             case 'p': measure_psram_copy(); break;
+            case 's':
+                Serial.println("[net] balayage demandé (commande s)");
+                net::scan_to_log();
+                break;
             case 'w':
                 Serial.println("[net] relevé météo demandé (commande w)");
                 net::refresh_weather();

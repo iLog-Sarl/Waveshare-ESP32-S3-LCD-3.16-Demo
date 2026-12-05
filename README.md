@@ -147,7 +147,7 @@ the access point's page, up to 8, plus the one in `include/secrets.h`.
 
 **Recovery access point**:
 
-- **No saved network reachable for 5 min** (at startup or after a loss): the board opens
+- **No saved network reachable for 2 min** (at startup or after a loss): the board opens
   an access point **`DémonstrateurESP32-XXXX`**, where `XXXX` are the last 4 digits of
   the MAC address (shown on the Wi-Fi page of the System screen). Password:
   `WIFI_AP_PASSWORD` in `include/secrets.h` ("demonstrateur" without that file). With no
@@ -237,7 +237,8 @@ test/                     Unity tests on PC: pio test -e native
   `m` memory, `b` last reset reason, `d` every 2 s: core 1 interrupt latency (4 kHz probe)
   and render load (share of core 1, longest pass, pixels copied), `p` duration of a
   PSRAM → SRAM copy, compared with the per-buffer budget, `a` Wi-Fi access point at once,
-  `w` weather reading at once (new random draw). An internal LVGL error calls
+  `w` weather reading at once (new random draw), `s` Wi-Fi networks seen by the board
+  (2.4 GHz only). An internal LVGL error calls
   `abort()`: reboot with a backtrace rather than a frozen screen. On Windows, opening the
   port with DTR/RTS asserted (pyserial's default) may reset the board.
 - **TrueType font** (TinyTTF): LVGL's built-in fonts have no accented characters
@@ -290,10 +291,22 @@ Random cities (2026-12-05), checked in the serial log: 106 pool cities read, wea
 reading (command `w`: Panama and Lisbon, then São Paulo and San Francisco, then Stockholm
 and Tunis).
 
+Recovery access point, real trigger (2026-12-05), with a test build whose only saved
+network does not exist: access point opened at 120.8 s (2 min), retest a minute later (no
+saved network visible); the page was then used from a phone: the network entered was not
+found and the page said so (« réseau introuvable »). Command `s` showed it is not among
+the 4 networks the board sees on 2.4 GHz.
+
+Display interrupt latency per screen (2026-12-05, command `d`, 1.13 ms budget): Weather
+and System mostly under 1 ms; the Acceleration screen sits at the limit (median 1.14 ms,
+max 1.22 ms) without the access point, and reached 1.68 ms with the access point open.
+
 Still to check on the display:
 
-- settings page with a phone (captive portal, a wrong password, then the right one), and
-  the access point box on the Wi-Fi page;
+- settings page with a phone: a network the board sees, a wrong password, then the right
+  one (the « network not found » case has been seen), and the access point box on the
+  Wi-Fi page;
+- the image on the Acceleration screen (latency at the budget limit, see above);
 - the image at the moment another network becomes the default (flash write);
 - the drawn cities' cards (long names next to the right column) and the hollow dots;
 - landscape orientation (argument of `lvgl_port_init()`);

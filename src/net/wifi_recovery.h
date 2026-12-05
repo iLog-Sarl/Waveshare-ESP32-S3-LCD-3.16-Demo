@@ -1,4 +1,4 @@
-// Récupération du WiFi : sans le réseau connu pendant 5 min (au démarrage ou après
+// Récupération du WiFi : sans le réseau connu pendant 2 min (au démarrage ou après
 // une perte), la carte ouvre un point d'accès avec une page de réglage. Elle
 // reteste le réseau connu chaque minute et ferme le point d'accès dès qu'il revient.
 // Logique sans dépendance au matériel (testable sur PC) ; network.cpp l'applique.
@@ -9,7 +9,7 @@
 
 namespace net {
 
-constexpr uint32_t kApAfterMs = 5 * 60 * 1000;  // réseau absent depuis 5 min → point d'accès
+constexpr uint32_t kApAfterMs = 2 * 60 * 1000;  // réseau absent depuis 2 min → point d'accès
 constexpr uint32_t kRetestMs = 60 * 1000;       // point d'accès ouvert : retest chaque minute
 constexpr uint32_t kPagePauseMs = 2 * 60 * 1000;  // page utilisée : pas de retest pendant 2 min
 

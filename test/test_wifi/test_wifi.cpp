@@ -13,15 +13,17 @@ using net::Recovery;
 using Action = net::Recovery::Action;
 
 constexpr uint32_t kMin = 60 * 1000;
+constexpr uint32_t kAp = net::kApAfterMs;  // 2 min
 
-void test_ap_after_five_minutes_without_network() {
+void test_ap_after_two_minutes_without_network() {
+    TEST_ASSERT_EQUAL(2 * kMin, kAp);
     Recovery r;
     TEST_ASSERT_EQUAL(Action::None, r.update(0, false, true));
-    TEST_ASSERT_EQUAL(Action::None, r.update(5 * kMin - 1, false, true));
+    TEST_ASSERT_EQUAL(Action::None, r.update(kAp - 1, false, true));
     TEST_ASSERT_FALSE(r.ap_active());
-    TEST_ASSERT_EQUAL(Action::StartAp, r.update(5 * kMin, false, true));
+    TEST_ASSERT_EQUAL(Action::StartAp, r.update(kAp, false, true));
     TEST_ASSERT_TRUE(r.ap_active());
-    TEST_ASSERT_EQUAL(Action::None, r.update(5 * kMin + 10, false, true));
+    TEST_ASSERT_EQUAL(Action::None, r.update(kAp + 10, false, true));
 }
 
 void test_ap_at_once_without_credentials() {
@@ -33,10 +35,10 @@ void test_ap_at_once_without_credentials() {
 void test_loss_restarts_the_delay() {
     Recovery r;
     r.update(0, false, true);
-    TEST_ASSERT_EQUAL(Action::None, r.update(4 * kMin, true, true));  // connecté à 4 min
+    TEST_ASSERT_EQUAL(Action::None, r.update(kAp - 1, true, true));    // connecté juste avant le délai
     TEST_ASSERT_EQUAL(Action::None, r.update(10 * kMin, false, true)); // perdu à 10 min
-    TEST_ASSERT_EQUAL(Action::None, r.update(14 * kMin, false, true));
-    TEST_ASSERT_EQUAL(Action::StartAp, r.update(15 * kMin, false, true));
+    TEST_ASSERT_EQUAL(Action::None, r.update(10 * kMin + kAp - 1, false, true));
+    TEST_ASSERT_EQUAL(Action::StartAp, r.update(10 * kMin + kAp, false, true));
 }
 
 void test_retest_every_minute_then_stop() {
@@ -54,23 +56,23 @@ void test_retest_every_minute_then_stop() {
 void test_page_use_postpones_retest() {
     Recovery r;
     r.update(0, false, true);
-    r.update(5 * kMin, false, true);           // point d'accès ouvert, retest prévu à 6 min
-    r.page_used(5 * kMin + 50000);             // page ouverte à 5 min 50 s
-    TEST_ASSERT_EQUAL(Action::None, r.update(6 * kMin, false, true));
-    TEST_ASSERT_EQUAL(Action::None, r.update(7 * kMin + 49000, false, true));
-    TEST_ASSERT_EQUAL(Action::Retest, r.update(7 * kMin + 50000, false, true));
-    r.page_used(7 * kMin + 51000);             // n'avance jamais un retest déjà plus tardif
-    r.page_used(7 * kMin + 52000);
-    TEST_ASSERT_EQUAL(Action::Retest, r.update(9 * kMin + 52000, false, true));
+    r.update(kAp, false, true);                    // point d'accès ouvert, retest prévu 1 min après
+    r.page_used(kAp + 50000);                      // page ouverte 50 s après
+    TEST_ASSERT_EQUAL(Action::None, r.update(kAp + kMin, false, true));
+    TEST_ASSERT_EQUAL(Action::None, r.update(kAp + 2 * kMin + 49000, false, true));
+    TEST_ASSERT_EQUAL(Action::Retest, r.update(kAp + 2 * kMin + 50000, false, true));
+    r.page_used(kAp + 2 * kMin + 51000);           // n'avance jamais un retest déjà plus tardif
+    r.page_used(kAp + 2 * kMin + 52000);
+    TEST_ASSERT_EQUAL(Action::Retest, r.update(kAp + 4 * kMin + 52000, false, true));
 }
 
 void test_millis_overflow() {
     Recovery r;
-    const uint32_t t0 = 0xFFFFFFFFu - 2 * kMin;
+    const uint32_t t0 = 0xFFFFFFFFu - kMin;
     r.update(t0, false, true);
-    TEST_ASSERT_EQUAL(Action::None, r.update(t0 + 4 * kMin, false, true));  // a débordé
-    TEST_ASSERT_EQUAL(Action::StartAp, r.update(t0 + 5 * kMin, false, true));
-    TEST_ASSERT_EQUAL(Action::Retest, r.update(t0 + 6 * kMin, false, true));
+    TEST_ASSERT_EQUAL(Action::None, r.update(t0 + kAp - 1, false, true));  // a débordé
+    TEST_ASSERT_EQUAL(Action::StartAp, r.update(t0 + kAp, false, true));
+    TEST_ASSERT_EQUAL(Action::Retest, r.update(t0 + kAp + kMin, false, true));
 }
 
 void test_force_ap_even_connected() {
@@ -203,7 +205,7 @@ void tearDown() {}
 
 int main(int, char **) {
     UNITY_BEGIN();
-    RUN_TEST(test_ap_after_five_minutes_without_network);
+    RUN_TEST(test_ap_after_two_minutes_without_network);
     RUN_TEST(test_ap_at_once_without_credentials);
     RUN_TEST(test_loss_restarts_the_delay);
     RUN_TEST(test_retest_every_minute_then_stop);
