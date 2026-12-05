@@ -96,14 +96,16 @@ struct Attempt {
         s_sta_refused = false;
         WiFi.begin(net.ssid.c_str(), net.pass.empty() ? nullptr : net.pass.c_str());
     }
+    // `now` peut précéder begin() (lu en début de boucle) : écarts signés, sinon la
+    // soustraction déborde et l'essai paraît fini aussitôt commencé.
     void poll(uint32_t now) {
-        if (!s_sta_refused || retries >= kMaxRetries || now - last_begin < 1000) return;
+        if (!s_sta_refused || retries >= kMaxRetries || static_cast<int32_t>(now - last_begin) < 1000) return;
         s_sta_refused = false;
         ++retries;
         last_begin = now;
         WiFi.begin(net.ssid.c_str(), net.pass.empty() ? nullptr : net.pass.c_str());
     }
-    bool expired(uint32_t now) const { return now - started >= kTryConnectMs; }
+    bool expired(uint32_t now) const { return static_cast<int32_t>(now - started) >= static_cast<int32_t>(kTryConnectMs); }
 };
 
 // État propre à la tâche réseau (les gestionnaires de la page y tournent aussi)

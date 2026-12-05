@@ -297,15 +297,19 @@ saved network visible); the page was then used from a phone: the network entered
 found and the page said so (« réseau introuvable »). Command `s` showed it is not among
 the 4 networks the board sees on 2.4 GHz.
 
+Second network added from a phone (2026-12-05): the page tried it (connected in 1.6 s),
+saved it as the default network and restarted; connected in 3 s, again after a power
+cycle. Second network then switched off: loss detected, usual network connected 5.3 s
+later, and default again a minute later (« liste enregistrée (2 réseaux) »).
+
 Display interrupt latency per screen (2026-12-05, command `d`, 1.13 ms budget): Weather
 and System mostly under 1 ms; the Acceleration screen sits at the limit (median 1.14 ms,
 max 1.22 ms) without the access point, and reached 1.68 ms with the access point open.
 
 Still to check on the display:
 
-- settings page with a phone: a network the board sees, a wrong password, then the right
-  one (the « network not found » case has been seen), and the access point box on the
-  Wi-Fi page;
+- settings page with a phone: a wrong password (adding a network and the « network not
+  found » case have been seen), and the access point box on the Wi-Fi page;
 - the image on the Acceleration screen (latency at the budget limit, see above);
 - the image at the moment another network becomes the default (flash write);
 - the drawn cities' cards (long names next to the right column) and the hollow dots;

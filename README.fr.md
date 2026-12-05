@@ -306,6 +306,12 @@ depuis un téléphone : le réseau saisi était introuvable, et la page l'a dit 
 introuvable »). La commande `s` a montré qu'il ne fait pas partie des 4 réseaux que la
 carte voit en 2,4 GHz.
 
+Second réseau ajouté depuis un téléphone (2026-12-05) : la page l'a essayé (connecté en
+1,6 s), enregistré comme réseau par défaut, puis la carte a redémarré ; connexion en 3 s,
+aussi après une coupure d'alimentation. Second réseau ensuite coupé : perte détectée,
+réseau habituel connecté 5,3 s plus tard, et de nouveau réseau par défaut une minute
+après (« liste enregistrée (2 réseaux) »).
+
 Latence des interruptions de l'écran par tableau (2026-12-05, commande `d`, budget
 1,13 ms) : Météo et Système surtout sous 1 ms ; le tableau Accélération est à la limite
 (médiane 1,14 ms, max 1,22 ms) sans point d'accès, et a atteint 1,68 ms avec le point
@@ -313,9 +319,8 @@ d'accès ouvert.
 
 Reste à regarder à l'écran :
 
-- page de réglage avec un téléphone : un réseau que la carte voit, un mauvais mot de
-  passe, puis le bon (le cas « réseau introuvable » a été vu), encadré du point d'accès
-  sur la page Wi-Fi ;
+- page de réglage avec un téléphone : un mauvais mot de passe (l'ajout d'un réseau et le
+  cas « réseau introuvable » ont été vus), encadré du point d'accès sur la page Wi-Fi ;
 - l'image sur le tableau Accélération (latence à la limite du budget, voir plus haut) ;
 - l'image au moment où un autre réseau devient celui par défaut (écriture en flash) ;
 - cartes des villes tirées (noms longs à côté de la colonne de droite) et points creux ;
