@@ -7,8 +7,8 @@ Interface LVGL 9, police TrueType rendue à la volée, écran rafraîchi à ~40 
 Fiche technique de la carte (brochage, pièges, sources) : [docs/CARTE.md](docs/CARTE.md).
 
 L'écran (brochage, init ST7701, réglages des tampons de rebond et de la fréquence pixel,
-liaison LVGL, diagnostic) est dans la bibliothèque **WsLcd316Display**, dépôt voisin
-`repos\Arduino\WsLcd316Display`, référencée par `symlink://` : c'est elle qu'un nouveau
+liaison LVGL, diagnostic) est dans la bibliothèque **WsLcd316Display**, dépôt à part
+`repos\Arduino\libraries\WsLcd316Display`, référencée par `symlink://` : c'est elle qu'un nouveau
 projet sur cette carte reprend. Ce projet la met à l'épreuve.
 
 ## Les trois tableaux
@@ -57,7 +57,8 @@ Un seul bouton : **BOOT**.
 
 Le premier `pio run` télécharge la plateforme pioarduino (core Arduino 3.3.11 /
 ESP-IDF 5.5) et les bibliothèques : depuis VS Code ou PowerShell plutôt que Git Bash.
-Le dépôt `WsLcd316Display` doit être présent à côté (`..\..\WsLcd316Display`).
+Le dépôt `WsLcd316Display` doit être présent dans `repos\Arduino\libraries`
+(`..\..\libraries\WsLcd316Display` depuis ce dossier).
 
 La compilation se fait dans `%USERPROFILE%\pio-build\DemoLCD316` (`workspace_dir`) :
 l'éditeur de liens xtensa échoue sur le chemin du projet, qui contient un accent (« Démos »).
@@ -69,7 +70,7 @@ l'éditeur de liens xtensa échoue sur le chemin du projet, qui contient un acce
   partitions `default_16MB.csv`, USB CDC au démarrage.
 - Bibliothèques (versions validées par Waveshare) : `lvgl/lvgl@9.3.0`,
   `lewisxhe/SensorLib@0.3.1`, `bblanchon/ArduinoJson@^7.4.2` ; et
-  `symlink://../../WsLcd316Display` pour l'écran.
+  `symlink://../../libraries/WsLcd316Display` pour l'écran.
 - LVGL est réglé dans [include/lv_conf.h](include/lv_conf.h) (TinyTTF, moniteur de
   performances, allocateur intégré dont la réserve de 2 Mo est en PSRAM).
 
@@ -89,7 +90,7 @@ assets/fonts/             Montserrat-Medium.ttf + licence OFL
 tools/ttf_to_c.py         régénère src/fonts/font_montserrat_ttf.c
 test/                     tests Unity sur PC : pio test -e native
 
-..\..\WsLcd316Display\     bibliothèque de l'écran (namespace ws316) :
+..\..\libraries\WsLcd316Display\   bibliothèque de l'écran (namespace ws316) :
   ws316_board.h           brochage et timings de la carte
   ws316_st7701.*          init ST7701 (SPI 3 fils logiciel) + panneau RGB esp_lcd
   ws316_lvgl_port.*       LVGL ↔ écran : rotation paysage, tâche de rendu, verrou, rétroéclairage
