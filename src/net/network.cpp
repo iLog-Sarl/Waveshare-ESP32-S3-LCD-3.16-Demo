@@ -64,10 +64,18 @@ volatile bool s_force_ap = false;
 volatile bool s_sta_refused = false;  // déconnexion signalée par le pilote depuis le dernier begin()
 
 // Déconnexions du pilote (tâche des événements Arduino). Les départs volontaires
-// (nos WiFi.disconnect()) ne comptent pas comme un refus.
+// (nos WiFi.disconnect()) ne comptent pas comme un refus. Après la toute première
+// déconnexion depuis le démarrage, le core relance seul (STA.cpp, first_connect) :
+// relancer aussi échouerait (« sta is connecting, cannot set config »).
 void on_sta_disconnected(arduino_event_id_t, arduino_event_info_t info) {
     const uint8_t reason = info.wifi_sta_disconnected.reason;
-    if (reason != WIFI_REASON_ASSOC_LEAVE && reason != WIFI_REASON_STA_LEAVING) s_sta_refused = true;
+    static bool core_retry_done = false;
+    if (reason == WIFI_REASON_ASSOC_LEAVE) return;
+    if (!core_retry_done) {
+        core_retry_done = true;
+        return;
+    }
+    if (reason != WIFI_REASON_STA_LEAVING) s_sta_refused = true;
 }
 
 // Essai d'un réseau. Le pilote ne relance de lui-même qu'au tout premier essai du
