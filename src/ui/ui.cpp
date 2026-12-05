@@ -73,10 +73,16 @@ void build_header(Screen *s, int index) {
     }
     set_dots(s, index, false);
 
-    s->clock_label = make_label(hdr, f.s18, color::text(), "--:--:--");
-    lv_obj_align(s->clock_label, LV_ALIGN_RIGHT_MID, -16, 0);
-    s->wifi_label = make_label(hdr, f.s18, color::muted(), LV_SYMBOL_WIFI);
-    lv_obj_align_to(s->wifi_label, s->clock_label, LV_ALIGN_OUT_LEFT_MID, -14, 0);
+    // À droite : heure puis logo Wi-Fi. Rangée calée sur le bord droit : le logo
+    // reste en place quand la largeur de l'heure change (« --:--:-- » → chiffres).
+    lv_obj_t *status = make_box(hdr);
+    lv_obj_set_size(status, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(status, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(status, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(status, 14, 0);
+    lv_obj_align(status, LV_ALIGN_RIGHT_MID, -16, 0);
+    s->clock_label = make_label(status, f.s18, color::text(), "--:--:--");
+    s->wifi_label = make_label(status, f.s18, color::muted(), LV_SYMBOL_WIFI);
 }
 
 void refresh_header(Screen *s) {
