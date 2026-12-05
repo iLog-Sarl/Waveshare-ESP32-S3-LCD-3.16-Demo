@@ -29,16 +29,17 @@ bord droit de l'écran, descend pendant ces 30 s et remonte à chaque action sur
 Affichage figé : le trait disparaît et les barres de temps restent vides ; les valeurs
 continuent d'être mises à jour, et clic / double clic fonctionnent toujours.
 
-1. **Météo du monde** : Sierre, Paris, Londres, New York, Pékin, Téhéran ; la liste se
+1. **Météo du monde** : Veyras, Paris, Londres, New York, Pékin, Rasht ; la liste se
    change dans [config/cities.json](config/cities.json) (voir
-   [Villes de la météo](#villes-de-la-météo)).
-   Une carte par ville : pictogramme **animé** dessiné en primitives LVGL (soleil qui
+   [Villes de la météo](#villes-de-la-météo)). Puis **2 points tirés au hasard sur le
+   globe**, renouvelés à chaque relevé.
+   Une carte par lieu : pictogramme **animé** dessiné en primitives LVGL (soleil qui
    tourne, nuages qui dérivent, pluie, neige, éclairs, brouillard, lune et étoiles la nuit),
    fond en dégradé selon le temps, température, ressenti, min/max, heure locale de la
    ville, humidité, vent avec flèche orientée, pression, courbe des 24 prochaines heures.
-   **Ville suivante toutes les 5 s ou au clic, en glissant** (une barre bleue en bas montre
-   le temps restant) ; chaque passage commence par la première ville. Données Open-Meteo (sans clé),
-   toutes les 10 min.
+   **Lieu suivant toutes les 5 s (3,75 s avec 8 lieux) ou au clic, en glissant** (une barre
+   bleue en bas montre le temps restant) ; chaque passage commence par la première ville.
+   Données Open-Meteo (sans clé), toutes les 10 min.
 2. **Accélération & gyroscope** (QMI8658, 100 Hz) :
    - trièdre X/Y/Z en perspective dont chaque axe **s'allonge proportionnellement à
      l'accélération** (repères à ± 1 g), plus la résultante en blanc ;
@@ -95,7 +96,7 @@ La liste est dans **[config/cities.json](config/cities.json)** :
 ```json
 {
   "cities": [
-    { "name": "Sierre",   "country": "Suisse",      "lat": 46.2919, "lon":   7.5356 },
+    { "name": "Veyras",   "country": "Suisse",      "lat": 46.3021, "lon":   7.5362 },
     { "name": "Paris",    "country": "France",      "lat": 48.8566, "lon":   2.3522 },
     …
   ]
@@ -110,14 +111,21 @@ La liste est dans **[config/cities.json](config/cities.json)** :
 - 8 villes au plus (les suivantes sont ignorées). Nom et pays de 31 octets au plus (une
   lettre accentuée en compte 2), sinon ils sont tronqués ; des noms courts tiennent mieux
   sur la carte.
-- À 5 s par ville, 6 villes remplissent les 30 s du tableau ; au-delà, les suivantes se
-  voient au clic ou en figeant l'affichage (appui long).
+- **2 points au hasard** suivent les villes, tirés à nouveau à chaque relevé (toutes les
+  10 min, ou commande série `w`). Le tirage est uniforme sur le globe (environ 7 sur 10
+  tombent donc en mer), avec le générateur aléatoire matériel de l'ESP32. La carte porte
+  les coordonnées, en degrés entiers pour que le nom tienne à côté de la colonne de droite
+  (« 23° S · 151° O »), avec l'altitude (0 m en mer) et l'heure locale du fuseau donné par
+  Open-Meteo (décalage UTC en mer). Le nom vient du même relevé que la météo affichée :
+  les deux vont toujours ensemble.
+- Temps par lieu : 5 s, réduit pour que tous les lieux tiennent dans les 30 s du tableau
+  (3,75 s pour 6 villes + 2 points, 3 s pour 8 + 2).
 - Le fichier est **embarqué dans le firmware à la compilation**
   (`board_build.embed_txtfiles` dans `platformio.ini`) : après une modification, téléverser
   à nouveau. Au démarrage, le journal série liste les villes lues
-  (`[meteo] 6 ville(s) lue(s) dans config/cities.json : Sierre, Paris, …`). Une ville sans
+  (`[meteo] 6 ville(s) lue(s) dans config/cities.json : Veyras, Paris, …`). Une ville sans
   nom ou aux coordonnées invalides est ignorée ; si le fichier est illisible, le tableau
-  n'affiche que Sierre et le journal le signale (`[meteo] ERREUR`).
+  n'affiche que Veyras et le journal le signale (`[meteo] ERREUR`).
 - `pio test -e native` vérifie aussi que le fichier livré se lit.
 
 ## WiFi : réseaux enregistrés et point d'accès de récupération
@@ -190,7 +198,7 @@ src/
   net/wifi_recovery.*     délais du point d'accès de récupération (testable sur PC)
   net/wifi_store.*        réseaux enregistrés : ordre, réseau par défaut, JSON (testable sur PC)
   net/portal_page.*       page de réglage du point d'accès (testable sur PC)
-  weather/weather.*       lecture de la liste des villes, codes WMO, analyse JSON (testable sur PC)
+  weather/weather.*       liste des villes, points au hasard, codes WMO, analyse JSON (testable sur PC)
   ui/                     thème, pictogrammes animés, les trois tableaux
   fonts/                  police Montserrat embarquée (générée)
 config/cities.json        villes de la météo (embarqué dans le firmware)
@@ -227,11 +235,12 @@ test/                     tests Unity sur PC : pio test -e native
   `b` cause du dernier redémarrage, `d` toutes les 2 s : latence des interruptions du cœur 1
   (sonde à 4 kHz) et charge du rendu (part du cœur 1, plus long passage, pixels recopiés),
   `p` durée d'une recopie PSRAM → SRAM, comparée au budget par tampon, `a` point d'accès
-  Wi-Fi tout de suite. Une erreur interne de LVGL appelle
+  Wi-Fi tout de suite, `w` relevé météo tout de suite (nouveaux points au hasard). Une
+  erreur interne de LVGL appelle
   `abort()` : redémarrage avec trace plutôt qu'écran figé. Sous Windows, ouvrir le port
   avec DTR/RTS actifs (réglage par défaut de pyserial) peut redémarrer la carte.
 - **Police TrueType** (TinyTTF) : les polices compilées de LVGL n'ont pas d'accents
-  (« Pékin », « Téhéran »). Montserrat est embarquée telle quelle et rendue à toute taille ;
+  (« Pékin », « États-Unis »). Montserrat est embarquée telle quelle et rendue à toute taille ;
   les symboles LVGL (`LV_SYMBOL_*`) passent directement à la police intégrée de repli.
 - **Rendu léger pour l'écran** : la flash (police TrueType) et la PSRAM (image) partagent le
   même bus, et un rendu trop gourmand retarde la recopie des tampons de rebond : l'image se
@@ -273,10 +282,21 @@ point d'accès ouvert ; retest une minute plus tard → réseau connu vu, connex
 5 s, point d'accès fermé. Latence des interruptions du cœur 1 ≤ 1,09 ms pendant tout
 l'essai (budget 1,13 ms).
 
+Réseaux enregistrés (2026-12-05), vérifié au journal série avec un firmware d'essai dont le
+réseau par défaut était absent : « pas de connexion » au bout de 15 s, puis balayage et
+connexion à l'autre réseau enregistré. Connecté depuis une minute → « réseau par défaut,
+liste enregistrée ».
+
+Points au hasard (2026-12-05), vérifié au journal série : 8 lieux reçus (12 Ko), les 8
+affichés dans les 30 s, nouveau tirage à chaque relevé (commande `w`), fuseaux cohérents
+avec la longitude (154° E → UTC+10, 24° O → UTC-2).
+
 Reste à regarder à l'écran :
 
 - page de réglage avec un téléphone (portail captif, essai d'un mauvais mot de passe,
   puis du bon), encadré du point d'accès sur la page Wi-Fi ;
+- l'image au moment où un autre réseau devient celui par défaut (écriture en flash) ;
+- cartes des points au hasard : coordonnées à côté de la colonne de droite ;
 - sens du paysage (argument de `lvgl_port_init()`) ;
 - orientation des axes de l'IMU par rapport à l'écran : si la bulle part du mauvais côté,
   ajuster `kScreenRightAxis/Sign` et `kScreenUpAxis/Sign` dans `src/ui/screen_motion.cpp`.

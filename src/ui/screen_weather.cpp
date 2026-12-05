@@ -1,8 +1,9 @@
-// Tableau Météo : une carte par ville de config/cities.json ; la suivante glisse
-// toutes les 5 s ou au clic. Une barre bleue en bas montre le temps restant avant
-// la ville suivante. Chaque passage sur le tableau commence par la première ville :
-// six villes tiennent dans les 30 s après lesquelles, sans action, le tableau
-// suivant s'affiche (au-delà, les suivantes se voient au clic ou affichage figé).
+// Tableau Météo : une carte par ville de config/cities.json, puis deux points tirés
+// au hasard sur le globe (nouveaux à chaque relevé) ; le lieu suivant glisse au clic
+// ou après un temps qui fait tenir tous les lieux dans les 30 s après lesquelles,
+// sans action, le tableau suivant s'affiche (5 s jusqu'à 6 lieux, 3,75 s pour 8).
+// Une barre bleue en bas montre le temps restant avant le lieu suivant. Chaque
+// passage sur le tableau commence par le premier lieu.
 //
 // Deux cartes seulement sont construites : la visible et la suivante. On remplit
 // la seconde avec la ville suivante, puis les deux glissent ensemble vers la
@@ -21,11 +22,11 @@
 namespace ui {
 namespace {
 
-using weather::kMaxCities;
+using weather::kMaxPlaces;
 using weather::kHourlyPoints;
 
 constexpr uint32_t kSlideMs = 520;
-constexpr uint32_t kCityMs = 5000;  // 6 villes × 5 s = les 30 s du tableau
+constexpr uint32_t kCityMaxMs = 5000;  // temps par lieu, réduit si les lieux ne tiennent pas en 30 s
 constexpr int32_t kIconSize = 170;
 constexpr int32_t kColX = 524;   // colonne de droite
 constexpr int32_t kColW = 280;
@@ -80,6 +81,7 @@ class WeatherScreen : public Screen {
 
     void build(lv_obj_t *body) override {
         body_ = body;
+        city_ms_ = LV_MIN(kCityMaxMs, kIdleNextScreenMs / weather::place_count());
         for (Card &c : cards_) build_card(c);
         lv_obj_set_x(cards_[1].root, kScreenW);
 
@@ -90,7 +92,7 @@ class WeatherScreen : public Screen {
         lv_obj_set_flex_align(dots, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_column(dots, 6, 0);
         lv_obj_align(dots, LV_ALIGN_BOTTOM_LEFT, 250, -12);
-        for (size_t i = 0; i < weather::city_count(); ++i) {  // un point par ville de config/cities.json
+        for (size_t i = 0; i < weather::place_count(); ++i) {  // un point par lieu
             lv_obj_t *d = make_box(dots);
             lv_obj_set_size(d, 8, 8);
             lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
@@ -144,12 +146,12 @@ class WeatherScreen : public Screen {
     // Barre du temps restant avant la ville suivante ; vide si l'affichage est figé
     void restart_progress() {
         if (auto_paused()) progress_reset(progress_);
-        else progress_run(progress_, kCityMs, city_timeout, this);
+        else progress_run(progress_, city_ms_, city_timeout, this);
     }
 
     void next_city() {
         if (sliding_) return;
-        const int next = (city_ + 1) % static_cast<int>(weather::city_count());
+        const int next = (city_ + 1) % static_cast<int>(weather::place_count());
         Card &out = cards_[front_];
         Card &in = cards_[1 - front_];
         sliding_ = true;  // avant fill() : la courbe démarre à mi-glissement
@@ -160,7 +162,8 @@ class WeatherScreen : public Screen {
         city_ = next;
         update_dots(true);
         restart_progress();
-        Serial.printf("[ui] ville : %s\n", weather::city(city_).name);
+        char name[32];
+        Serial.printf("[ui] lieu : %s\n", place_name(city_, name, sizeof(name)));
     }
 
     // Fin de la barre : ville suivante, sauf si le tableau va changer (barre pleine)
@@ -275,25 +278,40 @@ class WeatherScreen : public Screen {
         lv_obj_set_style_bg_grad_color(c.root, bottom, 0);
     }
 
+    // Nom du lieu : la ville, ou les coordonnées d'un point au hasard, prises dans
+    // le relevé (le nom va ainsi avec la météo affichée, même entre deux tirages)
+    const char *place_name(int idx, char *out, size_t size) const {
+        const weather::CityWeather &w = report_.city[idx];
+        if (!weather::is_random(idx)) snprintf(out, size, "%s", weather::city(idx).name);
+        else if (w.valid) weather::coords_name(w.lat, w.lon, out, size);
+        else snprintf(out, size, "Au hasard");
+        return out;
+    }
+
+    // Ligne sous le nom : pays (ou altitude d'un point au hasard) et heure locale
     void update_place(Card &c) {
-        const weather::City &city = weather::city(c.city_idx);
-        const weather::CityWeather &w = report_.city[c.city_idx];
+        const int idx = c.city_idx;
+        const weather::CityWeather &w = report_.city[idx];
+        char what[40];
+        if (!weather::is_random(idx)) snprintf(what, sizeof(what), "%s", weather::city(idx).country);
+        else if (w.valid) snprintf(what, sizeof(what), "Au hasard  " LV_SYMBOL_BULLET "  %ld m", lroundf(w.elevation));
+        else snprintf(what, sizeof(what), "Tiré à chaque relevé");
         const time_t now = time(nullptr);
         if (w.valid && now > 1700000000) {
             const time_t local = now + w.utc_offset_s;
             struct tm t;
             gmtime_r(&local, &t);
-            label_printf(c.place, "%s  " LV_SYMBOL_BULLET "  %02d:%02d", city.country, t.tm_hour, t.tm_min);
+            label_printf(c.place, "%s  " LV_SYMBOL_BULLET "  %02d:%02d", what, t.tm_hour, t.tm_min);
         } else {
-            label_set(c.place, city.country);
+            label_set(c.place, what);
         }
     }
 
     void fill(Card &c, int idx) {
-        const weather::City &city = weather::city(idx);
         const weather::CityWeather &w = report_.city[idx];
         c.city_idx = idx;
-        label_set(c.city, city.name);
+        char name[32];
+        label_set(c.city, place_name(idx, name, sizeof(name)));
         update_place(c);
 
         if (!w.valid) {
@@ -395,7 +413,7 @@ class WeatherScreen : public Screen {
     }
 
     void update_dots(bool animate) {
-        for (size_t i = 0; i < weather::city_count(); ++i) {
+        for (size_t i = 0; i < weather::place_count(); ++i) {
             lv_obj_t *d = city_dots_[i];
             const bool active = static_cast<int>(i) == city_;
             const int32_t w = active ? 24 : 8;
@@ -440,7 +458,8 @@ class WeatherScreen : public Screen {
     int front_ = 0;
     int city_ = 0;
     bool sliding_ = false;
-    lv_obj_t *city_dots_[kMaxCities] = {};
+    lv_obj_t *city_dots_[kMaxPlaces] = {};
+    uint32_t city_ms_ = kCityMaxMs;
     lv_obj_t *status_ = nullptr;
     lv_obj_t *progress_ = nullptr;
     weather::Report report_;

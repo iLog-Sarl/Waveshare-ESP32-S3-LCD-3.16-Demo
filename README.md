@@ -30,14 +30,16 @@ shrinks during those 30 s and grows back on every button action. When the displa
 frozen, the line disappears and the progress bars stay empty; values keep updating, and
 click / double click still work.
 
-1. **World weather**: Sierre, Paris, London, New York, Beijing, Tehran; the list is
+1. **World weather**: Veyras, Paris, London, New York, Beijing, Rasht; the list is
    edited in [config/cities.json](config/cities.json) (see [Weather cities](#weather-cities)).
-   One card per city: **animated** icon drawn with LVGL primitives (spinning sun, drifting
+   Then **2 random points on the globe**, drawn again at every update.
+   One card per place: **animated** icon drawn with LVGL primitives (spinning sun, drifting
    clouds, rain, snow, lightning, fog, moon and stars at night), gradient background
    matching the weather, temperature, feels-like, min/max, the city's local time, humidity,
    wind with a direction arrow, pressure, and a chart of the next 24 hours.
-   **Next city every 5 s or on click, with a slide** (a blue bar at the bottom shows the time
-   left); every visit starts with the first city. Data from Open-Meteo (no API key), every 10 min.
+   **Next place every 5 s (3.75 s with 8 places) or on click, with a slide** (a blue bar at
+   the bottom shows the time left); every visit starts with the first city. Data from
+   Open-Meteo (no API key), every 10 min.
 2. **Acceleration & gyroscope** (QMI8658, 100 Hz):
    - X/Y/Z axes in perspective, each **growing in proportion to the acceleration** (± 1 g
      marks), plus the resultant in white;
@@ -94,7 +96,7 @@ The list lives in **[config/cities.json](config/cities.json)**:
 ```json
 {
   "cities": [
-    { "name": "Sierre",   "country": "Suisse",      "lat": 46.2919, "lon":   7.5356 },
+    { "name": "Veyras",   "country": "Suisse",      "lat": 46.3021, "lon":   7.5362 },
     { "name": "Paris",    "country": "France",      "lat": 48.8566, "lon":   2.3522 },
     …
   ]
@@ -108,13 +110,19 @@ The list lives in **[config/cities.json](config/cities.json)**:
 - At most 8 cities (the rest are ignored). Name and country up to 31 bytes each (an
   accented letter counts as 2), otherwise they are truncated; short names fit the card
   better.
-- At 5 s per city, 6 cities fill the screen's 30 s; beyond that, the next ones are reached
-  by clicking or by freezing the display (long press).
+- **2 random points** follow the cities, drawn again at every update (every 10 min, or
+  serial command `w`). The draw is uniform over the globe (so about 7 in 10 land at sea),
+  with the ESP32's hardware random generator. The card is named after the coordinates,
+  in whole degrees so the name fits next to the right column (« 23° S · 151° O »), with the
+  altitude (0 m at sea) and the local time from the time zone Open-Meteo gives (UTC offset
+  at sea). The name comes from the same reading as the weather shown, so they always match.
+- Time per place: 5 s, shortened so that every place fits in the screen's 30 s (3.75 s for
+  6 cities + 2 points, 3 s for 8 + 2).
 - The file is **embedded in the firmware at build time** (`board_build.embed_txtfiles` in
   `platformio.ini`): upload again after editing it. At startup the serial log lists the
-  cities read (`[meteo] 6 ville(s) lue(s) dans config/cities.json : Sierre, Paris, …`).
+  cities read (`[meteo] 6 ville(s) lue(s) dans config/cities.json : Veyras, Paris, …`).
   A city with no name or invalid coordinates is skipped; if the file cannot be read, the
-  screen shows Sierre only and the log says so (`[meteo] ERREUR`).
+  screen shows Veyras only and the log says so (`[meteo] ERREUR`).
 - `pio test -e native` also checks that the shipped file loads.
 
 ## Wi-Fi: saved networks and recovery access point
@@ -185,7 +193,7 @@ src/
   net/wifi_recovery.*     recovery access point timing (testable on PC)
   net/wifi_store.*        saved networks: order, default network, JSON (testable on PC)
   net/portal_page.*       access point settings page (testable on PC)
-  weather/weather.*       city list loading, WMO codes, JSON parsing (testable on PC)
+  weather/weather.*       city list, random points, WMO codes, JSON parsing (testable on PC)
   ui/                     theme, animated icons, the three screens
   fonts/                  embedded Montserrat font (generated)
 config/cities.json        weather cities (embedded in the firmware)
@@ -222,12 +230,12 @@ test/                     Unity tests on PC: pio test -e native
   `l` long press (freeze / resume), `f` LVGL performance monitor (frames/s, CPU load),
   `m` memory, `b` last reset reason, `d` every 2 s: core 1 interrupt latency (4 kHz probe)
   and render load (share of core 1, longest pass, pixels copied), `p` duration of a
-  PSRAM → SRAM copy, compared with the per-buffer budget, `a` Wi-Fi access point at once.
-  An internal LVGL error calls
+  PSRAM → SRAM copy, compared with the per-buffer budget, `a` Wi-Fi access point at once,
+  `w` weather reading at once (new random points). An internal LVGL error calls
   `abort()`: reboot with a backtrace rather than a frozen screen. On Windows, opening the
   port with DTR/RTS asserted (pyserial's default) may reset the board.
 - **TrueType font** (TinyTTF): LVGL's built-in fonts have no accented characters
-  (« Pékin », « Téhéran »). Montserrat is embedded as is and rendered at any size; LVGL
+  (« Pékin », « États-Unis »). Montserrat is embedded as is and rendered at any size; LVGL
   symbols (`LV_SYMBOL_*`) go straight to the built-in fallback font.
 - **Light rendering for the display**: the flash (TrueType font) and the PSRAM (frame
   buffer) share the same bus, and rendering that is too heavy delays the bounce buffer
@@ -267,10 +275,20 @@ Recovery access point (2026-12-05), checked in the serial log: command `a` → a
 open; retest a minute later → known network seen, connected in 1.6 to 5 s, access point
 closed. Core 1 interrupt latency ≤ 1.09 ms throughout (1.13 ms budget).
 
+Saved networks (2026-12-05), checked in the serial log with a temporary build where an
+absent network was the default: « pas de connexion » after 15 s, then scan and the other
+saved network connected. Connected for a minute → « réseau par défaut, liste enregistrée ».
+
+Random places (2026-12-05), checked in the serial log: 8 places received (12 KB), all
+8 shown within the 30 s, a new draw at every reading (command `w`), time zones consistent
+with the longitude (154° E → UTC+10, 24° O → UTC-2).
+
 Still to check on the display:
 
 - settings page with a phone (captive portal, a wrong password, then the right one), and
   the access point box on the Wi-Fi page;
+- the image at the moment another network becomes the default (flash write);
+- the random places' cards: coordinates next to the right column;
 - landscape orientation (argument of `lvgl_port_init()`);
 - orientation of the IMU axes relative to the display: if the bubble moves the wrong way,
   adjust `kScreenRightAxis/Sign` and `kScreenUpAxis/Sign` in `src/ui/screen_motion.cpp`.

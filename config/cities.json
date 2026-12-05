@@ -1,10 +1,10 @@
 {
   "cities": [
-    { "name": "Sierre",   "country": "Suisse",      "lat": 46.2919, "lon":   7.5356 },
+    { "name": "Veyras",   "country": "Suisse",      "lat": 46.3021, "lon":   7.5362 },
     { "name": "Paris",    "country": "France",      "lat": 48.8566, "lon":   2.3522 },
     { "name": "Londres",  "country": "Royaume-Uni", "lat": 51.5072, "lon":  -0.1276 },
     { "name": "New York", "country": "États-Unis",  "lat": 40.7128, "lon": -74.0060 },
     { "name": "Pékin",    "country": "Chine",       "lat": 39.9042, "lon": 116.4074 },
-    { "name": "Téhéran",  "country": "Iran",        "lat": 35.6892, "lon":  51.3890 }
+    { "name": "Rasht",    "country": "Iran",        "lat": 37.2761, "lon":  49.5886 }
   ]
 }

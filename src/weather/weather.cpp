@@ -45,13 +45,16 @@ namespace {
 
 City s_cities[kMaxCities] = {[] {
     City c;  // liste de départ, si config/cities.json n'est pas lisible
-    strcpy(c.name, "Sierre");
+    strcpy(c.name, "Veyras");
     strcpy(c.country, "Suisse");
-    c.lat = 46.2919f;
-    c.lon = 7.5356f;
+    c.lat = 46.3021f;
+    c.lon = 7.5362f;
     return c;
 }()};
 size_t s_city_count = 1;
+City s_random[kRandomPlaces];  // points au hasard (tirés par la tâche réseau)
+
+const City &place(size_t i) { return i < s_city_count ? s_cities[i] : s_random[i - s_city_count]; }
 
 // Copie tronquée à size - 1 octets, sans couper un caractère UTF-8 en deux
 void copy_text(char *dst, size_t size, const char *src) {
@@ -92,12 +95,37 @@ size_t city_count() { return s_city_count; }
 
 const City &city(size_t index) { return s_cities[index < s_city_count ? index : 0]; }
 
+size_t place_count() { return s_city_count + kRandomPlaces; }
+
+bool is_random(size_t place) { return place >= s_city_count; }
+
+void random_point(uint32_t r1, uint32_t r2, float &lat, float &lon) {
+    constexpr double kPi = 3.14159265358979323846;
+    const double u = r1 / 4294967296.0, v = r2 / 4294967296.0;  // [0, 1)
+    lat = static_cast<float>(asin(2.0 * u - 1.0) * 180.0 / kPi);  // sin(lat) uniforme
+    lon = static_cast<float>(v * 360.0 - 180.0);
+    if (lon >= 180.0f) lon -= 360.0f;  // 179,99999… arrondi à 180 en float
+}
+
+void set_random_place(size_t k, float lat, float lon) {
+    if (k >= kRandomPlaces) return;
+    s_random[k].lat = lat;
+    s_random[k].lon = lon;
+}
+
+const char *coords_name(float lat, float lon, char *out, size_t size) {
+    snprintf(out, size, "%ld° %s · %ld° %s", lroundf(fabsf(lat)), lat < 0 ? "S" : "N",
+             lroundf(fabsf(lon)), lon < 0 ? "O" : "E");
+    return out;
+}
+
 size_t build_url(char *buf, size_t size) {
-    char lat[96] = "", lon[96] = "";
+    char lat[128] = "", lon[128] = "";  // 10 lieux × 10 caractères au plus
     size_t pl = 0, po = 0;
-    for (size_t i = 0; i < s_city_count; ++i) {
-        pl += snprintf(lat + pl, sizeof(lat) - pl, "%s%.4f", i ? "," : "", s_cities[i].lat);
-        po += snprintf(lon + po, sizeof(lon) - po, "%s%.4f", i ? "," : "", s_cities[i].lon);
+    for (size_t i = 0; i < place_count(); ++i) {
+        pl += snprintf(lat + pl, sizeof(lat) - pl, "%s%.4f", i ? "," : "", place(i).lat);
+        po += snprintf(lon + po, sizeof(lon) - po, "%s%.4f", i ? "," : "", place(i).lon);
+        if (pl >= sizeof(lat) || po >= sizeof(lon)) return 0;
     }
     const int n = snprintf(buf, size,
         "https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s"
@@ -124,6 +152,9 @@ bool parse_one(JsonObjectConst o, CityWeather &w) {
     w.code = cur["weather_code"] | 0;
     w.is_day = (cur["is_day"] | 1) != 0;
     w.utc_offset_s = o["utc_offset_seconds"] | 0;
+    w.lat = o["latitude"] | 0.0f;
+    w.lon = o["longitude"] | 0.0f;
+    w.elevation = o["elevation"] | 0.0f;
 
     JsonArrayConst tmax = o["daily"]["temperature_2m_max"];
     JsonArrayConst tmin = o["daily"]["temperature_2m_min"];
@@ -142,11 +173,14 @@ bool parse_one(JsonObjectConst o, CityWeather &w) {
 
 }  // namespace
 
-size_t parse(const char *json, size_t len, CityWeather out[kMaxCities]) {
+size_t parse(const char *json, size_t len, CityWeather out[kMaxPlaces]) {
     // Filtre : on ne garde que les champs utiles (économise la mémoire)
     JsonDocument filter;
     JsonObject f = filter[0].to<JsonObject>();
     f["utc_offset_seconds"] = true;
+    f["latitude"] = true;
+    f["longitude"] = true;
+    f["elevation"] = true;
     f["current"] = true;
     f["hourly"]["temperature_2m"] = true;
     f["daily"]["temperature_2m_max"] = true;
@@ -160,10 +194,10 @@ size_t parse(const char *json, size_t len, CityWeather out[kMaxCities]) {
     size_t count = 0;
     if (doc.is<JsonArrayConst>()) {
         JsonArrayConst arr = doc.as<JsonArrayConst>();
-        for (size_t i = 0; i < s_city_count && i < arr.size(); ++i) {
+        for (size_t i = 0; i < place_count() && i < arr.size(); ++i) {
             if (parse_one(arr[i], out[i])) ++count;
         }
-    } else if (doc.is<JsonObjectConst>()) {  // une seule ville : objet au lieu d'un tableau
+    } else if (doc.is<JsonObjectConst>()) {  // un seul lieu : objet au lieu d'un tableau
         if (parse_one(doc.as<JsonObjectConst>(), out[0])) ++count;
     }
     return count;

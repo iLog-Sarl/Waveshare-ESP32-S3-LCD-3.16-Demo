@@ -40,6 +40,9 @@ void ui_init();
 // Événement bouton (appelé dans le contexte LVGL)
 void ui_handle(input::ButtonEvent ev);
 
+// Sans action sur le bouton pendant ce délai, le tableau suivant s'affiche
+constexpr uint32_t kIdleNextScreenMs = 30 * 1000;
+
 // Vrai si le tableau va passer au suivant dans moins d'une demi-seconde (aucune
 // action sur le bouton depuis bientôt 30 s) : un tableau ne lance alors plus de
 // glissement interne (ville, page), que le changement couperait.

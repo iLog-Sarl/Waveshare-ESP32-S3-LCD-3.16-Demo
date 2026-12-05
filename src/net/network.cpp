@@ -7,6 +7,7 @@
 #include <WebServer.h>
 #include <WiFi.h>
 #include <esp_log.h>
+#include <esp_random.h>
 #include <esp_sntp.h>
 #include <freertos/semphr.h>
 #include <nvs.h>
@@ -68,8 +69,8 @@ volatile bool s_sta_refused = false;  // déconnexion signalée par le pilote de
 // déconnexion depuis le démarrage, le core relance seul (STA.cpp, first_connect) :
 // relancer aussi échouerait (« sta is connecting, cannot set config »).
 void on_sta_disconnected(arduino_event_id_t, arduino_event_info_t info) {
-    const uint8_t reason = info.wifi_sta_disconnected.reason;
     static bool core_retry_done = false;
+    const uint8_t reason = info.wifi_sta_disconnected.reason;
     if (reason == WIFI_REASON_ASSOC_LEAVE) return;
     if (!core_retry_done) {
         core_retry_done = true;
@@ -435,6 +436,12 @@ void try_pending() {
 // ---------- Météo ----------
 
 bool fetch_weather() {
+    // Nouveaux points au hasard à chaque relevé (esp_random : vrai hasard, radio active)
+    for (size_t k = 0; k < weather::kRandomPlaces; ++k) {
+        float lat, lon;
+        weather::random_point(esp_random(), esp_random(), lat, lon);
+        weather::set_random_place(k, lat, lon);
+    }
     char url[640];
     if (!weather::build_url(url, sizeof(url))) return false;
 
@@ -451,11 +458,11 @@ bool fetch_weather() {
     bool ok = false;
     if (code == HTTP_CODE_OK) {
         const String body = http.getString();
-        auto *fresh = new weather::CityWeather[weather::kMaxCities];
+        auto *fresh = new weather::CityWeather[weather::kMaxPlaces];
         const size_t n = weather::parse(body.c_str(), body.length(), fresh);
         if (n > 0) {
             xSemaphoreTake(s_weather_mutex, portMAX_DELAY);
-            for (size_t i = 0; i < weather::city_count(); ++i) {
+            for (size_t i = 0; i < weather::place_count(); ++i) {
                 if (fresh[i].valid) s_report.city[i] = fresh[i];
             }
             s_report.updated_utc = time(nullptr);
@@ -463,7 +470,14 @@ bool fetch_weather() {
             xSemaphoreGive(s_weather_mutex);
             ok = true;
         }
-        Serial.printf("[net] Météo : %u villes, %u octets\n", (unsigned)n, (unsigned)body.length());
+        Serial.printf("[net] Météo : %u lieux, %u octets ; au hasard :", (unsigned)n, (unsigned)body.length());
+        for (size_t i = weather::city_count(); i < weather::place_count(); ++i) {
+            char name[32];
+            const weather::CityWeather &w = fresh[i];
+            if (w.valid) Serial.printf(" %s (%ld m, UTC%+ld)", weather::coords_name(w.lat, w.lon, name, sizeof(name)),
+                                       lroundf(w.elevation), static_cast<long>(w.utc_offset_s / 3600));
+        }
+        Serial.println();
         delete[] fresh;
     } else {
         ESP_LOGW(TAG, "Météo : HTTP %d (%s)", code, http.errorToString(code).c_str());

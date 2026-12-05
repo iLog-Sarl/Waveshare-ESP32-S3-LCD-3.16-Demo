@@ -115,7 +115,8 @@ void setup() {
     if (!ws316::diag::latency_probe_start()) Serial.println("[diag] sonde de latence indisponible");
     Serial.println("[diag] commandes série : n = tableau suivant, c = clic, l = appui long, "
                    "f = moniteur LVGL, m = mémoire, b = cause du redémarrage, d = latences et charge du rendu "
-                   "toutes les 2 s, p = recopie PSRAM, a = point d'accès WiFi tout de suite");
+                   "toutes les 2 s, p = recopie PSRAM, a = point d'accès WiFi tout de suite, "
+                   "w = relevé météo tout de suite (nouveaux points au hasard)");
 }
 
 void loop() {
@@ -133,6 +134,10 @@ void loop() {
                               static_cast<unsigned long>(millis() / 1000));
                 break;
             case 'p': measure_psram_copy(); break;
+            case 'w':
+                Serial.println("[net] relevé météo demandé (commande w)");
+                net::refresh_weather();
+                break;
             case 'a':
                 Serial.println("[net] point d'accès demandé (commande a)");
                 net::force_access_point();

@@ -13,8 +13,6 @@ namespace {
 
 constexpr int kScreenCount = 3;
 constexpr uint32_t kScreenAnimMs = 450;
-// Sans action sur le bouton pendant ce délai, le tableau suivant s'affiche
-constexpr uint32_t kIdleNextScreenMs = 30 * 1000;
 
 Screen *s_screens[kScreenCount] = {};
 int s_current = 0;
