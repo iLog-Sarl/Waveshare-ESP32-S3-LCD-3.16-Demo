@@ -1,185 +1,186 @@
-# Démonstrateur graphique — Waveshare ESP32-S3-LCD-3.16
+# Graphics demo — Waveshare ESP32-S3-LCD-3.16
 
-Mini-projet PlatformIO (VS Code) qui montre les capacités graphiques de la carte
-Waveshare ESP32-S3-LCD-3.16 (écran 3,16" 320 × 820, utilisé ici **en paysage 820 × 320**).
-Interface LVGL 9, police TrueType rendue à la volée, écran rafraîchi à ~40 images/s.
+*Version française : [README.fr.md](README.fr.md)*
 
-Fiche technique de la carte (brochage, pièges, sources) : [docs/CARTE.md](docs/CARTE.md).
+A small PlatformIO (VS Code) project that shows what the Waveshare ESP32-S3-LCD-3.16 board
+can do graphically (3.16" 320 × 820 display, used here **in landscape, 820 × 320**).
+LVGL 9 user interface, TrueType font rendered on the fly, display refreshed at ~40 frames/s.
+The on-screen texts are in French.
 
-L'écran (brochage, init ST7701, réglages des tampons de rebond et de la fréquence pixel,
-liaison LVGL, diagnostic) est dans la bibliothèque **WsLcd316Display**, dépôt à part
-`repos\Arduino\libraries\WsLcd316Display`, référencée par `symlink://` : c'est elle qu'un nouveau
-projet sur cette carte reprend. Ce projet la met à l'épreuve.
+Board datasheet (pinout, pitfalls, sources, in French): [docs/CARTE.md](docs/CARTE.md).
 
-## Les trois tableaux
+The display (pinout, ST7701 init, bounce buffer and pixel clock settings, LVGL binding,
+diagnostics) lives in the **[WsLcd316Display](https://github.com/iLog-Sarl/WsLcd316Display)**
+library, a separate repository referenced through `symlink://`: that is what a new project on
+this board should reuse. This project puts it to the test.
 
-Un seul bouton : **BOOT**.
+## The three screens
 
-| Geste | Effet |
+A single button: **BOOT**.
+
+| Gesture | Effect |
 |---|---|
-| clic | action du tableau affiché |
-| double clic | tableau suivant (glissement vertical) |
-| appui long (0,8 s) | **fige l'affichage** (plus aucun changement automatique) / relance le défilement |
+| click | action of the current screen |
+| double click | next screen (vertical slide) |
+| long press (0.8 s) | **freezes the display** (no more automatic changes) / resumes auto-advance |
 
-Sans action sur le bouton pendant **30 s**, le tableau suivant s'affiche (le décompte
-repart à chaque clic et à chaque changement de tableau). Un **trait jaune de 1 px**, au
-bord droit de l'écran, descend pendant ces 30 s et remonte à chaque action sur le bouton.
-Affichage figé : le trait disparaît et les barres de temps restent vides ; les valeurs
-continuent d'être mises à jour, et clic / double clic fonctionnent toujours.
+With no button action for **30 s**, the next screen is shown (the countdown restarts on every
+click and every screen change). A **1 px yellow line** on the right edge of the display
+shrinks during those 30 s and grows back on every button action. When the display is
+frozen, the line disappears and the progress bars stay empty; values keep updating, and
+click / double click still work.
 
-1. **Météo du monde** : Sierre, Paris, Londres, New York, Pékin, Téhéran.
-   Une carte par ville : pictogramme **animé** dessiné en primitives LVGL (soleil qui
-   tourne, nuages qui dérivent, pluie, neige, éclairs, brouillard, lune et étoiles la nuit),
-   fond en dégradé selon le temps, température, ressenti, min/max, heure locale de la
-   ville, humidité, vent avec flèche orientée, pression, courbe des 24 prochaines heures.
-   **Ville suivante toutes les 5 s ou au clic, en glissant** (une barre bleue en bas montre
-   le temps restant) ; chaque passage commence par Sierre. Données Open-Meteo (sans clé),
-   toutes les 10 min.
-2. **Accélération & gyroscope** (QMI8658, 100 Hz) :
-   - trièdre X/Y/Z en perspective dont chaque axe **s'allonge proportionnellement à
-     l'accélération** (repères à ± 1 g), plus la résultante en blanc ;
-   - gyroscope : trois **arcs symétriques** dont l'ouverture suit la vitesse angulaire,
-     et les courbes des 3 dernières secondes ;
-   - niveau à bulle, roulis et tangage.
-   **Clic : calibration du gyroscope** (poser la carte immobile 1 s).
-3. **Système ESP32-S3**, en quatre pages pleine largeur qui changent d'un coup **toutes
-   les 15 s ou au clic** (un trait sous la page montre le temps restant ; chaque passage
-   reprend à la page qui suit la dernière vue) :
-   - *Processeur* : température de la puce (jauge), puce, cœurs et fréquence, durée de
-     marche, tâches FreeRTOS, cause du dernier redémarrage, radio, versions ;
-   - *Mémoire* : SRAM, PSRAM et place du programme en jauges ; flash, plus grand bloc
-     libre, minimum atteint, pile de la tâche LVGL ;
-   - *Wi-Fi* : réseau, signal, IP, MAC, et **courbe animée de la réception (dBm)** sur les
-     2 dernières minutes, relevée chaque seconde même quand la page n'est pas affichée ;
-   - *Horloge & services* : horloge PCF85063, heure réseau, relevés Open-Meteo réussis /
-     échoués, tension système, et une **horloge à aiguilles** (heure locale) à droite.
+1. **World weather**: Sierre, Paris, London, New York, Beijing, Tehran.
+   One card per city: **animated** icon drawn with LVGL primitives (spinning sun, drifting
+   clouds, rain, snow, lightning, fog, moon and stars at night), gradient background
+   matching the weather, temperature, feels-like, min/max, the city's local time, humidity,
+   wind with a direction arrow, pressure, and a chart of the next 24 hours.
+   **Next city every 5 s or on click, with a slide** (a blue bar at the bottom shows the time
+   left); every visit starts with Sierre. Data from Open-Meteo (no API key), every 10 min.
+2. **Acceleration & gyroscope** (QMI8658, 100 Hz):
+   - X/Y/Z axes in perspective, each **growing in proportion to the acceleration** (± 1 g
+     marks), plus the resultant in white;
+   - gyroscope: three **symmetric arcs** whose opening follows the angular rate, and the
+     curves of the last 3 seconds;
+   - bubble level, roll and pitch.
+   **Click: gyroscope calibration** (keep the board still for 1 s).
+3. **ESP32-S3 system**, four full-width pages that switch at once **every 15 s or on click**
+   (a line under the page shows the time left; every visit resumes at the page after the
+   last one seen):
+   - *Processor*: chip temperature (gauge), chip, cores and frequency, uptime, FreeRTOS
+     tasks, last reset reason, radio, versions;
+   - *Memory*: SRAM, PSRAM and program space as gauges; flash, largest free block, minimum
+     reached, LVGL task stack;
+   - *Wi-Fi*: network, signal, IP, MAC, and an **animated chart of the received signal
+     (dBm)** over the last 2 minutes, sampled every second even when the page is hidden;
+   - *Clock & services*: PCF85063 clock, network time, successful / failed Open-Meteo
+     requests, system voltage, and an **analog clock** (local time) on the right.
 
-   Les pages ne glissent plus : faire glisser une page de 800 × 236 demandait de la
-   redessiner à chaque image, ce qui saccadait.
+   Pages no longer slide: sliding an 800 × 236 page meant redrawing it on every frame, which
+   was jerky.
 
-## Mise en route
+## Getting started
 
-1. Installer VS Code et l'extension **PlatformIO IDE**, puis ouvrir ce dossier.
-2. Copier `include/secrets.example.h` en `include/secrets.h` et y mettre le SSID et le
-   mot de passe Wi-Fi. Sans ce fichier, tout fonctionne sauf la météo et l'heure NTP.
-3. Brancher la carte en USB-C, puis **Upload** (barre PlatformIO) ou :
+1. Install VS Code and the **PlatformIO IDE** extension, then open this folder.
+2. Copy `include/secrets.example.h` to `include/secrets.h` and put your Wi-Fi SSID and
+   password in it. Without this file everything works except the weather and NTP time.
+3. Connect the board over USB-C, then **Upload** (PlatformIO toolbar) or:
    ```
    pio run -t upload
    pio device monitor
    ```
-   Si le port ne répond pas : maintenir **BOOT**, appuyer sur **RST**, relâcher BOOT.
+   If the port does not respond: hold **BOOT**, press **RST**, release BOOT.
 
-Le premier `pio run` télécharge la plateforme pioarduino (core Arduino 3.3.11 /
-ESP-IDF 5.5) et les bibliothèques : depuis VS Code ou PowerShell plutôt que Git Bash.
-Le dépôt `WsLcd316Display` doit être présent dans `repos\Arduino\libraries`
-(`..\..\libraries\WsLcd316Display` depuis ce dossier), par exemple :
+The first `pio run` downloads the pioarduino platform (Arduino core 3.3.11 / ESP-IDF 5.5) and
+the libraries: run it from VS Code or PowerShell rather than Git Bash.
+The `WsLcd316Display` repository must sit in `repos\Arduino\libraries`
+(`..\..\libraries\WsLcd316Display` from this folder), for example:
 
 ```
 repos\Arduino\Démos>      git clone https://github.com/iLog-Sarl/Waveshare-ESP32-S3-LCD-3.16-Demo.git "Waweshare ESP32-S3_LCD_3.16"
 repos\Arduino\libraries>  git clone https://github.com/iLog-Sarl/WsLcd316Display.git
 ```
 
-La compilation se fait dans `%USERPROFILE%\pio-build\DemoLCD316` (`workspace_dir`) :
-l'éditeur de liens xtensa échoue sur le chemin du projet, qui contient un accent (« Démos »).
+The build runs in `%USERPROFILE%\pio-build\DemoLCD316` (`workspace_dir`): the xtensa linker
+fails on the project path, which contains an accented character (« Démos »).
 
-## Configuration PlatformIO
+## PlatformIO configuration
 
-- Plateforme **pioarduino 55.03.311** (le registre officiel `espressif32` reste au core 2.x).
-- Carte `esp32-s3-devkitc1-n16r8` : 16 Mo flash QIO, 8 Mo PSRAM **octale** (`qio_opi`),
-  partitions `default_16MB.csv`, USB CDC au démarrage.
-- Bibliothèques (versions validées par Waveshare) : `lvgl/lvgl@9.3.0`,
-  `lewisxhe/SensorLib@0.3.1`, `bblanchon/ArduinoJson@^7.4.2` ; et
-  `symlink://../../libraries/WsLcd316Display` pour l'écran.
-- LVGL est réglé dans [include/lv_conf.h](include/lv_conf.h) (TinyTTF, moniteur de
-  performances, allocateur intégré dont la réserve de 2 Mo est en PSRAM).
+- Platform **pioarduino 55.03.311** (the official `espressif32` registry is still on core 2.x).
+- Board `esp32-s3-devkitc1-n16r8`: 16 MB QIO flash, 8 MB **octal** PSRAM (`qio_opi`),
+  `default_16MB.csv` partitions, USB CDC on boot.
+- Libraries (versions validated by Waveshare): `lvgl/lvgl@9.3.0`,
+  `lewisxhe/SensorLib@0.3.1`, `bblanchon/ArduinoJson@^7.4.2`; and
+  `symlink://../../libraries/WsLcd316Display` for the display.
+- LVGL is configured in [include/lv_conf.h](include/lv_conf.h) (TinyTTF, performance monitor,
+  built-in allocator with its 2 MB pool in PSRAM).
 
-## Organisation du code
+## Code layout
 
 ```
 src/
-  main.cpp                démarrage des tâches, commandes série de diagnostic
-  input/button.*          clic / double clic / appui long (logique testable sur PC)
-  input/button_reader.*   lecture du bouton dans sa tâche (5 ms), file d'événements
-  sensors/sensors.*       tâche I2C : QMI8658 à 100 Hz, PCF85063
-  net/network.*           tâche réseau : Wi-Fi, NTP → RTC, relevés Open-Meteo
-  weather/weather.*       villes, codes WMO, analyse JSON (testable sur PC)
-  ui/                     thème, pictogrammes animés, les trois tableaux
-  fonts/                  police Montserrat embarquée (générée)
-assets/fonts/             Montserrat-Medium.ttf + licence OFL
-tools/ttf_to_c.py         régénère src/fonts/font_montserrat_ttf.c
-test/                     tests Unity sur PC : pio test -e native
+  main.cpp                task startup, diagnostic serial commands
+  input/button.*          click / double click / long press (logic testable on PC)
+  input/button_reader.*   button sampled in its own task (5 ms), event queue
+  sensors/sensors.*       I2C task: QMI8658 at 100 Hz, PCF85063
+  net/network.*           network task: Wi-Fi, NTP → RTC, Open-Meteo requests
+  weather/weather.*       cities, WMO codes, JSON parsing (testable on PC)
+  ui/                     theme, animated icons, the three screens
+  fonts/                  embedded Montserrat font (generated)
+assets/fonts/             Montserrat-Medium.ttf + OFL license
+tools/ttf_to_c.py         regenerates src/fonts/font_montserrat_ttf.c
+test/                     Unity tests on PC: pio test -e native
 
-..\..\libraries\WsLcd316Display\   bibliothèque de l'écran (namespace ws316) :
-  ws316_board.h           brochage et timings de la carte
-  ws316_st7701.*          init ST7701 (SPI 3 fils logiciel) + panneau RGB esp_lcd
-  ws316_lvgl_port.*       LVGL ↔ écran : rotation paysage, tâche de rendu, verrou, rétroéclairage
-  ws316_diag.*            sonde de latence du cœur 1 (commande d), mesure de recopie (commande p)
+..\..\libraries\WsLcd316Display\   display library (namespace ws316):
+  ws316_board.h           board pinout and timings
+  ws316_st7701.*          ST7701 init (bit-banged 3-wire SPI) + esp_lcd RGB panel
+  ws316_lvgl_port.*       LVGL ↔ display: landscape rotation, render task, lock, backlight, render load
+  ws316_diag.*            core 1 latency probe (command d), copy measurement (command p)
 ```
 
-## Choix techniques
+## Technical choices
 
-- **Paysage par logiciel** : le contrôleur RGB ne pivote pas l'image. LVGL dessine dans
-  un tampon de 16 lignes en SRAM, la fonction de vidage le tourne de 90° puis le copie
-  dans l'image en PSRAM. Pour retourner l'affichage de 180°, appeler
-  `lvgl_port_init(LV_DISPLAY_ROTATION_270)` dans `src/main.cpp`.
-- **Tampons de rebond de 41 lignes, pixel à 14 MHz** : l'écran lit deux tampons en SRAM
-  qu'une interruption remplit depuis l'image en PSRAM. Mesuré sur la carte : la recopie de
-  41 lignes prend ~430 µs. À 18 MHz (valeur Waveshare) l'écran consomme un tampon en
-  879 µs ; au moindre retard de l'interruption, des bandes verticales parasites apparaissent
-  et l'image se décale de quelques millimètres (surtout visible sur le tableau Système).
-  À 14 MHz (~40 images/s) elle a 1,13 ms. Avec les 10 lignes de la démo, la marge n'était
-  que de 0,2 ms (image qui saute sur les tableaux animés). Sans tampons de rebond (DMA
-  direct depuis la PSRAM), l'image saute en permanence : la PSRAM ne suit pas.
-  Détail des essais et méthode pour une autre dalle : README de WsLcd316Display.
-- **Journal et commandes série** (115200 bauds) : cause du dernier redémarrage (`[boot]`),
-  mémoire et occupation de la réserve LVGL chaque minute (`[mem]`), Wi-Fi, heure et météo
-  (`[net]`), changements de tableau, ville, page et affichage figé (`[ui]`). Commandes : `n` tableau suivant, `c` clic,
-  `l` appui long (fige / relance), `f` moniteur de performances LVGL (images/s, charge CPU), `m` mémoire,
-  `b` cause du dernier redémarrage, `d` toutes les 2 s : latence des interruptions du cœur 1
-  (sonde à 4 kHz) et charge du rendu (part du cœur 1, plus long passage, pixels recopiés),
-  `p` durée d'une recopie PSRAM → SRAM, comparée au budget par tampon. Une erreur interne de LVGL appelle
-  `abort()` : redémarrage avec trace plutôt qu'écran figé. Sous Windows, ouvrir le port
-  avec DTR/RTS actifs (réglage par défaut de pyserial) peut redémarrer la carte.
-- **Police TrueType** (TinyTTF) : les polices compilées de LVGL n'ont pas d'accents
-  (« Pékin », « Téhéran »). Montserrat est embarquée telle quelle et rendue à toute taille ;
-  les symboles LVGL (`LV_SYMBOL_*`) passent directement à la police intégrée de repli.
-- **Rendu léger pour l'écran** : la flash (police TrueType) et la PSRAM (image) partagent le
-  même bus, et un rendu trop gourmand retarde la recopie des tampons de rebond : l'image se
-  décale. D'où : pas de crénage (TinyTTF relisait la police en flash pour chaque paire de
-  lettres) ; caches de glyphes assez grands, et chaque tableau dessiné une fois au démarrage,
-  écran éteint (~1,8 s), pour qu'aucun glyphe ne soit tracé pendant un changement de
-  tableau ; textes changés seulement s'ils diffèrent ; aiguilles de l'horloge dans des
-  cadres serrés. L'heure de l'en-tête a une case de largeur fixe par chiffre : elle ne
-  bouge plus. Mesures : README de WsLcd316Display.
-- **Mémoire LVGL en PSRAM** : avec le `malloc()` de la libc, tout bloc de moins de 4 Ko
-  partait en SRAM interne (91 Ko libres une fois l'interface construite) ; avec
-  l'allocateur intégré de LVGL et sa réserve en PSRAM, il reste ~190 Ko pour le Wi-Fi et le TLS.
-- **Une tâche par bus** : l'I2C et le réseau ont chacun leur tâche sur le cœur 0, l'interface
-  lit des copies de leurs données sans jamais attendre.
-- **Bouton lu hors de LVGL** : une tâche l'échantillonne toutes les 5 ms et dépose les
-  événements dans une file. Lu depuis un minuteur LVGL, il ne l'était qu'entre deux rendus :
-  sur le tableau Mouvement, qui redessine beaucoup, le court relâchement d'un double clic
-  passait inaperçu et le double clic devenait un clic (remise à zéro du gyroscope).
-- **HTTPS sans vérification de certificat** pour Open-Meteo : données publiques, aucun secret
-  transmis ; un magasin de certificats racine serait nécessaire pour vérifier le serveur.
+- **Landscape in software**: the RGB controller cannot rotate the image. LVGL draws into a
+  16-line buffer in SRAM; the flush callback rotates it by 90° and copies it into the frame
+  buffer in PSRAM. To flip the display by 180°, call
+  `lvgl_port_init(LV_DISPLAY_ROTATION_270)` in `src/main.cpp`.
+- **41-line bounce buffers, 14 MHz pixel clock**: the display reads two buffers in SRAM
+  that an interrupt fills from the frame buffer in PSRAM. Measured on the board: copying
+  41 lines takes ~430 µs. At 18 MHz (Waveshare's value) the display consumes a buffer in
+  879 µs; at the slightest interrupt delay, stray vertical bands appear and the image
+  shifts by a few millimetres (most visible on the System screen). At 14 MHz (~40 frames/s)
+  the interrupt has 1.13 ms. With the 10 lines of Waveshare's demo the margin was only
+  0.2 ms (image jumping on animated screens). Without bounce buffers (direct DMA from
+  PSRAM) the image jumps all the time: the PSRAM cannot keep up.
+  Test details and the method for another panel: WsLcd316Display README.
+- **Log and serial commands** (115200 baud): last reset reason (`[boot]`), memory and LVGL
+  pool usage every minute (`[mem]`), Wi-Fi, time and weather (`[net]`), screen, city and
+  page changes and display freeze (`[ui]`). Commands: `n` next screen, `c` click,
+  `l` long press (freeze / resume), `f` LVGL performance monitor (frames/s, CPU load),
+  `m` memory, `b` last reset reason, `d` every 2 s: core 1 interrupt latency (4 kHz probe)
+  and render load (share of core 1, longest pass, pixels copied), `p` duration of a
+  PSRAM → SRAM copy, compared with the per-buffer budget. An internal LVGL error calls
+  `abort()`: reboot with a backtrace rather than a frozen screen. On Windows, opening the
+  port with DTR/RTS asserted (pyserial's default) may reset the board.
+- **TrueType font** (TinyTTF): LVGL's built-in fonts have no accented characters
+  (« Pékin », « Téhéran »). Montserrat is embedded as is and rendered at any size; LVGL
+  symbols (`LV_SYMBOL_*`) go straight to the built-in fallback font.
+- **Light rendering for the display**: the flash (TrueType font) and the PSRAM (frame
+  buffer) share the same bus, and rendering that is too heavy delays the bounce buffer
+  copy: the image shifts. Hence: no kerning (TinyTTF re-read the font from flash for every
+  letter pair); glyph caches large enough, and every screen drawn once at startup with the
+  display off (~1.8 s), so that no glyph is rasterized during a screen change; texts
+  changed only when they differ; clock hands in tight bounding boxes. The header clock has
+  one fixed-width cell per digit, so it no longer moves. Measurements: WsLcd316Display README.
+- **LVGL memory in PSRAM**: with libc `malloc()`, every block under 4 KB went to internal
+  SRAM (91 KB free once the UI was built); with LVGL's built-in allocator and its pool in
+  PSRAM, ~190 KB remain for Wi-Fi and TLS.
+- **One task per bus**: I2C and network each have their own task on core 0; the UI reads
+  copies of their data and never waits.
+- **Button read outside LVGL**: a task samples it every 5 ms and posts events to a queue.
+  Read from an LVGL timer, it was only sampled between two renders: on the Motion screen,
+  which redraws a lot, the short release of a double click went unnoticed and the double
+  click became a click (gyroscope reset).
+- **HTTPS without certificate verification** for Open-Meteo: public data, no secret sent;
+  a root certificate store would be needed to verify the server.
 
-## Essai sur la carte
+## Tested on the board
 
-Vérifié sur la carte (journal série) : démarrage sans erreur, QMI8658 et PCF85063 présents,
-SRAM libre ~110 Ko avec le Wi-Fi, PSRAM libre ~5,4 Mo une fois l'interface construite ;
-Wi-Fi connecté, météo des 6 villes reçue en HTTPS, heure NTP reçue (lignes `[net]` du
-journal). Les avertissements `Wire.cpp … Bus already started in Master Mode` viennent de
-SensorLib, qui rappelle `Wire.begin()` sur le bus déjà ouvert : sans effet.
+Checked on the board (serial log): clean boot, QMI8658 and PCF85063 detected, ~110 KB of
+free SRAM with Wi-Fi, ~5.4 MB of free PSRAM once the UI is built; Wi-Fi connected, weather
+for the 6 cities received over HTTPS, NTP time received (`[net]` lines of the log). The
+`Wire.cpp … Bus already started in Master Mode` warnings come from SensorLib, which calls
+`Wire.begin()` again on the already open bus: harmless.
 
-Vérifié à l'écran (2026-12-05) : affichage stable sur les trois tableaux (tampons de rebond
-de 41 lignes, pixel à 14 MHz), double clic qui fait le tour des tableaux.
+Checked on the display (2026-12-05): stable image on all three screens (41-line bounce
+buffers, 14 MHz pixel clock), double click cycles through the screens.
 
-Après le passage à WsLcd316Display (2026-12-05), vérifié au journal série : mêmes valeurs
-(SRAM libre 111 Ko, recopie de 41 lignes 436 µs pour un budget de 1130 µs), Wi-Fi, météo
-et NTP reçus.
+After moving to WsLcd316Display (2026-12-05), checked in the serial log: same values
+(111 KB free SRAM, 41-line copy in 436 µs for a 1130 µs budget), Wi-Fi, weather and NTP
+received.
 
-Reste à regarder à l'écran :
+Still to check on the display:
 
-- sens du paysage (argument de `lvgl_port_init()`) ;
-- orientation des axes de l'IMU par rapport à l'écran : si la bulle part du mauvais côté,
-  ajuster `kScreenRightAxis/Sign` et `kScreenUpAxis/Sign` dans `src/ui/screen_motion.cpp`.
+- landscape orientation (argument of `lvgl_port_init()`);
+- orientation of the IMU axes relative to the display: if the bubble moves the wrong way,
+  adjust `kScreenRightAxis/Sign` and `kScreenUpAxis/Sign` in `src/ui/screen_motion.cpp`.
