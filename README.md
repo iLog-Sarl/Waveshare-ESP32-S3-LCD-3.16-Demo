@@ -75,8 +75,8 @@ Le dépôt `WsLcd316Display` doit être présent dans `repos\Arduino\libraries`
 (`..\..\libraries\WsLcd316Display` depuis ce dossier), par exemple :
 
 ```
-repos\Arduino\Démos>      git clone https://github.com/Mib314/Waveshare-ESP32-S3-LCD-3.16-Demo.git "Waweshare ESP32-S3_LCD_3.16"
-repos\Arduino\libraries>  git clone https://github.com/Mib314/WsLcd316Display.git
+repos\Arduino\Démos>      git clone https://github.com/iLog-Sarl/Waveshare-ESP32-S3-LCD-3.16-Demo.git "Waweshare ESP32-S3_LCD_3.16"
+repos\Arduino\libraries>  git clone https://github.com/iLog-Sarl/WsLcd316Display.git
 ```
 
 La compilation se fait dans `%USERPROFILE%\pio-build\DemoLCD316` (`workspace_dir`) :
