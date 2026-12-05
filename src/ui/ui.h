@@ -1,8 +1,9 @@
 // Interface : trois tableaux plein écran, navigation au bouton BOOT.
-//   clic        → action du tableau (météo : ville suivante en glissant)
+//   clic        → action du tableau (météo : ville suivante, système : page suivante)
 //   double clic → tableau suivant
-//   appui long  → luminosité (100 % → 50 % → 20 %)
-// Sans action sur le bouton pendant 30 s, le tableau suivant s'affiche.
+//   appui long  → fige l'affichage / relance le défilement automatique
+// Sans action sur le bouton pendant 30 s, le tableau suivant s'affiche ; un trait
+// jaune au bord droit montre le temps restant.
 #pragma once
 
 #include <lvgl.h>
@@ -22,6 +23,10 @@ class Screen {
     virtual void on_show() {}
     virtual void on_hide() {}
     virtual void tick_1s() {}                   // appelé chaque seconde si visible
+    virtual void on_pause_changed() {}          // affichage figé ou relancé (auto_paused())
+    // Au démarrage, écran éteint : dessine le tableau (et ses pages) une fois,
+    // pour que les glyphes soient en cache avant la première visite.
+    virtual void prewarm() { lv_refr_now(nullptr); }
 
     lv_obj_t *screen = nullptr;
     lv_obj_t *clock_label = nullptr;
@@ -34,6 +39,15 @@ void ui_init();
 
 // Événement bouton (appelé dans le contexte LVGL)
 void ui_handle(input::ButtonEvent ev);
+
+// Vrai si le tableau va passer au suivant dans moins d'une demi-seconde (aucune
+// action sur le bouton depuis bientôt 30 s) : un tableau ne lance alors plus de
+// glissement interne (ville, page), que le changement couperait.
+bool screen_change_imminent();
+
+// Vrai si l'affichage est figé (appui long) : pas de changement automatique de
+// tableau, de ville ni de page.
+bool auto_paused();
 
 // Bandeau éphémère en bas de l'écran
 void toast(const char *text);

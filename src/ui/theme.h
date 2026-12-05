@@ -46,4 +46,27 @@ lv_obj_t *make_box(lv_obj_t *parent);
 lv_obj_t *make_panel(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h);
 lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, lv_color_t color, const char *text = "");
 
+// Change le texte d'un label seulement s'il diffère. LVGL redessine un label
+// réécrit à l'identique, et le rendu TrueType sollicite la flash et la PSRAM,
+// que l'écran lit en continu : les rafraîchissements à la seconde passent par ici.
+void label_set(lv_obj_t *label, const char *text);
+void label_printf(lv_obj_t *label, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
+// Texte à chiffres de largeur fixe (heure) : un label par caractère, chaque
+// chiffre centré dans une case de la largeur du plus large, pour que le texte
+// ne bouge pas quand les chiffres changent. `pattern` donne la longueur et les
+// séparateurs, ex. "--:--:--". Seules les cases modifiées sont redessinées.
+lv_obj_t *make_fixed_text(lv_obj_t *parent, const lv_font_t *font, lv_color_t color, const char *pattern);
+void fixed_text_set(lv_obj_t *box, const char *text);
+
+// Barre de temps restant (3 px de haut, w de large) : piste discrète, remplissage
+// bleu. Retourne le remplissage, à animer avec progress_run().
+lv_obj_t *make_progress(lv_obj_t *parent, int32_t x, int32_t y, int32_t w);
+// Remplit la barre de 0 à 100 % en `ms`. `done` (facultatif) est appelé à la
+// fin, `user` en donnée de l'animation ; pas s'il y a eu progress_stop() avant.
+void progress_run(lv_obj_t *fill, uint32_t ms, lv_anim_completed_cb_t done = nullptr, void *user = nullptr);
+void progress_stop(lv_obj_t *fill);
+// Arrête et vide la barre (affichage figé)
+void progress_reset(lv_obj_t *fill);
+
 }  // namespace ui

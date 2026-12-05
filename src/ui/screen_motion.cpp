@@ -235,7 +235,7 @@ class MotionScreen : public Screen {
     void refresh() {
         const sensors::Motion m = sensors::motion();
         if (!m.valid) {
-            lv_label_set_text(info_, "IMU absente");
+            label_set(info_, "IMU absente");
             return;
         }
         const float a[3] = {m.ax, m.ay, m.az};
@@ -252,7 +252,7 @@ class MotionScreen : public Screen {
             center_at(axis_tip_[i], tip.x, tip.y);
             sum.x += kDir[i].x * v;
             sum.y += kDir[i].y * v;
-            lv_label_set_text_fmt(accel_val_[i], "%c %+.2f g", "XYZ"[i], a[i]);
+            label_printf(accel_val_[i], "%c %+.2f g", "XYZ"[i], a[i]);
         }
         sum_pts_[0] = {pv(origin_.x), pv(origin_.y)};
         sum_pts_[1] = {pv(sum.x), pv(sum.y)};
@@ -263,7 +263,7 @@ class MotionScreen : public Screen {
         for (int i = 0; i < 3; ++i) {
             const int32_t v = LV_CLAMP(-kGyroRange, static_cast<int32_t>(lroundf(g[i])), kGyroRange);
             lv_arc_set_value(gyro_arc_[i], v);
-            lv_label_set_text_fmt(gyro_val_[i], "%+ld", lroundf(g[i]));
+            label_printf(gyro_val_[i], "%+ld", lroundf(g[i]));
             lv_chart_set_next_value(chart_, series_[i], v);
         }
 
@@ -285,13 +285,13 @@ class MotionScreen : public Screen {
         const bool level = fabsf(roll) < 2.0f && fabsf(pitch) < 2.0f;
         lv_obj_set_style_bg_color(bubble_, level ? color::good() : color::warn(), 0);
         lv_obj_set_style_bg_grad_color(bubble_, level ? lv_color_hex(0x15803D) : lv_color_hex(0xB45309), 0);
-        lv_label_set_text_fmt(roll_, "Roulis   %+6.1f°", roll);
-        lv_label_set_text_fmt(pitch_, "Tangage %+6.1f°", pitch);
+        label_printf(roll_, "Roulis   %+6.1f°", roll);
+        label_printf(pitch_, "Tangage %+6.1f°", pitch);
         const float norm = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
         if (m.calibrating) {
-            lv_label_set_text(info_, "Calibration…");
+            label_set(info_, "Calibration…");
         } else {
-            lv_label_set_text_fmt(info_, "|a| %.2f g  " LV_SYMBOL_BULLET "  %.0f Hz", norm, m.rate_hz);
+            label_printf(info_, "|a| %.2f g  " LV_SYMBOL_BULLET "  %.0f Hz", norm, m.rate_hz);
         }
     }
 

@@ -13,7 +13,6 @@ namespace {
 
 constexpr int kScreenCount = 3;
 constexpr uint32_t kScreenAnimMs = 450;
-constexpr uint8_t kBrightness[] = {100, 50, 20};
 // Sans action sur le bouton pendant ce délai, le tableau suivant s'affiche
 constexpr uint32_t kIdleNextScreenMs = 30 * 1000;
 
@@ -21,6 +20,11 @@ Screen *s_screens[kScreenCount] = {};
 int s_current = 0;
 lv_obj_t *s_toast = nullptr;
 uint32_t s_last_activity_ms = 0;  // dernière action sur le bouton ou dernier changement de tableau
+bool s_paused = false;            // appui long : affichage figé, plus de changement automatique
+// Trait jaune vertical au bord droit : sa hauteur est le temps restant avant le
+// tableau suivant
+lv_obj_t *s_idle_line = nullptr;
+int32_t s_idle_line_h = -1;
 
 void style_screen(lv_obj_t *scr) {
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
@@ -77,14 +81,13 @@ void build_header(Screen *s, int index) {
     set_dots(s, index, false);
 
     // À droite : heure puis logo Wi-Fi, tous deux calés sur le bord droit de
-    // l'en-tête. L'heure garde son bord droit quand sa largeur change
-    // (« --:--:-- » → chiffres) ; le logo ne bouge pas.
+    // l'en-tête. L'heure a des chiffres de largeur fixe : elle ne bouge pas.
     // (Une rangée flex à taille automatique coupait l'heure à l'écran.)
     s->wifi_label = make_label(hdr, f.s18, color::muted(), LV_SYMBOL_WIFI);
     lv_obj_align(s->wifi_label, LV_ALIGN_RIGHT_MID, -16, 0);
     lv_point_t wifi;
     lv_text_get_size(&wifi, LV_SYMBOL_WIFI, f.s18, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    s->clock_label = make_label(hdr, f.s18, color::text(), "--:--:--");
+    s->clock_label = make_fixed_text(hdr, f.s18, color::text(), "--:--:--");
     lv_obj_align(s->clock_label, LV_ALIGN_RIGHT_MID, -(16 + wifi.x + 14), 0);
 }
 
@@ -93,7 +96,9 @@ void refresh_header(Screen *s) {
     if (now > 1700000000) {
         struct tm t;
         localtime_r(&now, &t);
-        lv_label_set_text_fmt(s->clock_label, "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
+        char buf[12];
+        snprintf(buf, sizeof(buf), "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
+        fixed_text_set(s->clock_label, buf);
     }
     const net::Status st = net::status();
     lv_color_t c = color::muted();
@@ -115,17 +120,38 @@ void refresh_header(Screen *s) {
 
 void next_screen(bool automatic);
 
+uint32_t idle_ms_left() {
+    const uint32_t elapsed = lv_tick_elaps(s_last_activity_ms);
+    return elapsed >= kIdleNextScreenMs ? 0 : kIdleNextScreenMs - elapsed;
+}
+
 void timer_1s(lv_timer_t *) {
     Screen *s = s_screens[s_current];
     refresh_header(s);
     s->tick_1s();
-    if (lv_tick_elaps(s_last_activity_ms) >= kIdleNextScreenMs) next_screen(true);
 }
 
-// Vide la file de la tâche du bouton (échantillonnage indépendant du rendu)
+// Le trait descend avec le temps ; après une action il remonte en ~200 ms
+// (un quart de l'écart toutes les 10 ms) plutôt que d'un bond.
+void update_idle_line() {
+    if (s_paused) return;
+    const int32_t target = static_cast<int32_t>(idle_ms_left() * kScreenH / kIdleNextScreenMs);
+    int32_t h = target;
+    if (s_idle_line_h >= 0 && target > s_idle_line_h) h = s_idle_line_h + LV_MAX(1, (target - s_idle_line_h) / 4);
+    if (h != s_idle_line_h) {
+        s_idle_line_h = h;
+        lv_obj_set_height(s_idle_line, h);
+    }
+}
+
+// Vide la file de la tâche du bouton (échantillonnage indépendant du rendu), puis
+// passe au tableau suivant après kIdleNextScreenMs sans action (à 10 ms près :
+// les barres de temps des tableaux finissent pile au changement).
 void timer_button(lv_timer_t *) {
     input::ButtonEvent ev;
     while (input::button_poll(ev)) ui_handle(ev);
+    if (!s_paused && idle_ms_left() == 0) next_screen(true);
+    update_idle_line();
 }
 
 void next_screen(bool automatic) {
@@ -143,15 +169,19 @@ void next_screen(bool automatic) {
     Serial.printf("[ui] tableau : %s%s\n", to->title(), automatic ? " (aucune action depuis 30 s)" : "");
 }
 
-void cycle_brightness() {
-    const uint8_t cur = ws316::display::backlight_get();
-    size_t i = 0;
-    while (i < sizeof(kBrightness) && kBrightness[i] != cur) ++i;
-    const uint8_t next = kBrightness[(i + 1) % sizeof(kBrightness)];
-    ws316::display::backlight_set(next);
-    char buf[40];
-    snprintf(buf, sizeof(buf), LV_SYMBOL_EYE_OPEN "  Luminosité %u %%", next);
-    toast(buf);
+// Appui long : fige l'affichage (plus de changement automatique de tableau, de
+// ville ni de page ; les valeurs continuent d'être mises à jour), ou le relance.
+void toggle_pause() {
+    s_paused = !s_paused;
+    if (s_paused) {
+        lv_obj_add_flag(s_idle_line, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_remove_flag(s_idle_line, LV_OBJ_FLAG_HIDDEN);
+        s_idle_line_h = -1;  // réapparaît à pleine hauteur, sans remonter
+    }
+    s_screens[s_current]->on_pause_changed();
+    toast(s_paused ? LV_SYMBOL_PAUSE "  Affichage figé" : LV_SYMBOL_PLAY "  Défilement automatique");
+    Serial.printf("[ui] %s\n", s_paused ? "affichage figé" : "défilement automatique");
 }
 
 }  // namespace
@@ -187,6 +217,23 @@ void ui_init() {
     lv_obj_align(s_toast, LV_ALIGN_BOTTOM_MID, 0, -18);
     lv_obj_add_flag(s_toast, LV_OBJ_FLAG_HIDDEN);
 
+    s_idle_line = make_box(lv_layer_top());
+    lv_obj_set_size(s_idle_line, 1, kScreenH);
+    lv_obj_set_style_bg_color(s_idle_line, lv_color_hex(0xFACC15), 0);
+    lv_obj_set_style_bg_opa(s_idle_line, LV_OPA_COVER, 0);
+    lv_obj_align(s_idle_line, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+
+    // Préchauffage, rétroéclairage encore éteint : chaque tableau est dessiné une
+    // fois, pour que ses glyphes TrueType soient en cache. Tracer un glyphe absent
+    // (stb_truetype, lectures en flash) au milieu d'un changement de tableau
+    // retardait l'interruption de l'écran : image décalée.
+    const uint32_t t0 = lv_tick_get();
+    for (int i = kScreenCount - 1; i >= 0; --i) {
+        lv_screen_load(s_screens[i]->screen);
+        s_screens[i]->prewarm();
+    }
+    Serial.printf("[ui] préchauffage des tableaux : %lu ms\n", static_cast<unsigned long>(lv_tick_elaps(t0)));
+
     lv_screen_load(s_screens[0]->screen);
     s_screens[0]->on_show();
     refresh_header(s_screens[0]);
@@ -196,12 +243,16 @@ void ui_init() {
     lv_timer_create(timer_button, 10, nullptr);
 }
 
+bool screen_change_imminent() { return !s_paused && idle_ms_left() < 500; }
+
+bool auto_paused() { return s_paused; }
+
 void ui_handle(input::ButtonEvent ev) {
     if (ev != input::ButtonEvent::None) s_last_activity_ms = lv_tick_get();
     switch (ev) {
         case input::ButtonEvent::Click: s_screens[s_current]->on_click(); break;
         case input::ButtonEvent::DoubleClick: next_screen(false); break;
-        case input::ButtonEvent::LongPress: cycle_brightness(); break;
+        case input::ButtonEvent::LongPress: toggle_pause(); break;
         default: break;
     }
 }

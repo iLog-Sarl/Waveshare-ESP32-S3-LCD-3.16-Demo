@@ -1,8 +1,12 @@
-// Tableau Météo : une carte par ville, passage glissant à chaque clic.
+// Tableau Météo : une carte par ville ; la suivante glisse toutes les 5 s ou au
+// clic. Une barre bleue en bas montre le temps restant avant la ville suivante.
+// Chaque passage sur le tableau commence par Sierre : les six villes tiennent
+// dans les 30 s après lesquelles, sans action, le tableau suivant s'affiche.
 //
-// Deux cartes seulement sont construites : la visible et la suivante. Au clic,
-// on remplit la seconde avec la ville suivante, puis les deux glissent ensemble
-// vers la gauche ; les rôles s'échangent ensuite (carrousel sans fin).
+// Deux cartes seulement sont construites : la visible et la suivante. On remplit
+// la seconde avec la ville suivante, puis les deux glissent ensemble vers la
+// gauche ; les rôles s'échangent ensuite (carrousel sans fin).
+#include <Arduino.h>
 #include <math.h>
 
 #include <initializer_list>
@@ -20,6 +24,7 @@ using weather::kCityCount;
 using weather::kHourlyPoints;
 
 constexpr uint32_t kSlideMs = 520;
+constexpr uint32_t kCityMs = 5000;  // 6 villes × 5 s = les 30 s du tableau
 constexpr int32_t kIconSize = 170;
 constexpr int32_t kColX = 524;   // colonne de droite
 constexpr int32_t kColW = 280;
@@ -96,6 +101,10 @@ class WeatherScreen : public Screen {
         status_ = make_label(body, fonts().s14, lv_color_hex(0xCBD5E1));
         lv_obj_align(status_, LV_ALIGN_BOTTOM_RIGHT, -16, -8);
 
+        // Temps restant avant la ville suivante : sous le contenu des cartes
+        // (qui s'arrête à y = 246), au-dessus des points et de l'état Open-Meteo
+        progress_ = make_progress(body, 26, 249, kScreenW - 52);
+
         net::weather_snapshot(report_);
         seen_version_ = report_.version;
         fill(cards_[front_], city_);
@@ -103,19 +112,20 @@ class WeatherScreen : public Screen {
         update_status();
     }
 
-    void on_click() override {
-        if (sliding_) return;
-        const int next = (city_ + 1) % static_cast<int>(kCityCount);
-        Card &out = cards_[front_];
-        Card &in = cards_[1 - front_];
-        sliding_ = true;  // avant fill() : la courbe démarre à mi-glissement
-        fill(in, next);
-        lv_obj_set_x(in.root, kScreenW);
-        slide(out.root, 0, -kScreenW, false);
-        slide(in.root, kScreenW, 0, true);
-        city_ = next;
-        update_dots(true);
+    void on_show() override {
+        if (!sliding_ && city_ != 0) {
+            city_ = 0;
+            fill(cards_[front_], city_);
+            update_dots(false);
+        }
+        restart_progress();
     }
+
+    void on_hide() override { progress_stop(progress_); }
+
+    void on_click() override { next_city(); }
+
+    void on_pause_changed() override { restart_progress(); }
 
     void tick_1s() override {
         const uint32_t v = net::weather_version();
@@ -130,6 +140,39 @@ class WeatherScreen : public Screen {
     }
 
   private:
+    // Barre du temps restant avant la ville suivante ; vide si l'affichage est figé
+    void restart_progress() {
+        if (auto_paused()) progress_reset(progress_);
+        else progress_run(progress_, kCityMs, city_timeout, this);
+    }
+
+    void next_city() {
+        if (sliding_) return;
+        const int next = (city_ + 1) % static_cast<int>(kCityCount);
+        Card &out = cards_[front_];
+        Card &in = cards_[1 - front_];
+        sliding_ = true;  // avant fill() : la courbe démarre à mi-glissement
+        fill(in, next);
+        lv_obj_set_x(in.root, kScreenW);
+        slide(out.root, 0, -kScreenW, false);
+        slide(in.root, kScreenW, 0, true);
+        city_ = next;
+        update_dots(true);
+        restart_progress();
+        Serial.printf("[ui] ville : %s\n", weather::kCities[city_].name);
+    }
+
+    // Fin de la barre : ville suivante, sauf si le tableau va changer (barre pleine)
+    static void city_timeout(lv_anim_t *a) {
+        auto *self = static_cast<WeatherScreen *>(lv_anim_get_user_data(a));
+        if (screen_change_imminent()) return;
+        if (self->sliding_) {
+            self->restart_progress();
+            return;
+        }
+        self->next_city();
+    }
+
     void build_card(Card &c) {
         const Fonts &f = fonts();
         c.root = make_box(body_);
@@ -239,9 +282,9 @@ class WeatherScreen : public Screen {
             const time_t local = now + w.utc_offset_s;
             struct tm t;
             gmtime_r(&local, &t);
-            lv_label_set_text_fmt(c.place, "%s  " LV_SYMBOL_BULLET "  %02d:%02d", city.country, t.tm_hour, t.tm_min);
+            label_printf(c.place, "%s  " LV_SYMBOL_BULLET "  %02d:%02d", city.country, t.tm_hour, t.tm_min);
         } else {
-            lv_label_set_text(c.place, city.country);
+            label_set(c.place, city.country);
         }
     }
 
@@ -249,41 +292,41 @@ class WeatherScreen : public Screen {
         const weather::City &city = weather::kCities[idx];
         const weather::CityWeather &w = report_.city[idx];
         c.city_idx = idx;
-        lv_label_set_text(c.city, city.name);
+        label_set(c.city, city.name);
         update_place(c);
 
         if (!w.valid) {
             set_icon(c, weather::Icon::Cloudy, true);
-            lv_label_set_text(c.cond, waiting_text());
-            lv_label_set_text(c.temp, "--°");
-            lv_label_set_text(c.feels, "");
-            lv_label_set_text(c.minmax, "");
-            lv_label_set_text(c.hum_val, "-");
+            label_set(c.cond, waiting_text());
+            label_set(c.temp, "--°");
+            label_set(c.feels, "");
+            label_set(c.minmax, "");
+            label_set(c.hum_val, "-");
             lv_bar_set_value(c.hum_bar, 0, LV_ANIM_OFF);
-            lv_label_set_text(c.wind_val, "-");
-            lv_label_set_text(c.press_val, "-");
+            label_set(c.wind_val, "-");
+            label_set(c.press_val, "-");
             lv_obj_add_flag(c.wind_shaft, LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(c.wind_head, LV_OBJ_FLAG_HIDDEN);
             lv_chart_set_all_values(c.chart, c.series, LV_CHART_POINT_NONE);
-            lv_label_set_text(c.chart_hi, "");
-            lv_label_set_text(c.chart_lo, "");
+            label_set(c.chart_hi, "");
+            label_set(c.chart_lo, "");
             return;
         }
 
         const weather::Condition cond = weather::describe(w.code);
         set_icon(c, cond.icon, w.is_day);
-        lv_label_set_text(c.cond, cond.text);
-        lv_label_set_text_fmt(c.temp, "%ld°", lroundf(w.temp));
-        lv_label_set_text_fmt(c.feels, "Ressenti %ld°", lroundf(w.feels_like));
-        lv_label_set_text_fmt(c.minmax, "Min %ld°  " LV_SYMBOL_BULLET "  Max %ld°", lroundf(w.temp_min),
+        label_set(c.cond, cond.text);
+        label_printf(c.temp, "%ld°", lroundf(w.temp));
+        label_printf(c.feels, "Ressenti %ld°", lroundf(w.feels_like));
+        label_printf(c.minmax, "Min %ld°  " LV_SYMBOL_BULLET "  Max %ld°", lroundf(w.temp_min),
                               lroundf(w.temp_max));
-        lv_label_set_text_fmt(c.hum_val, "%ld %%", lroundf(w.humidity));
+        label_printf(c.hum_val, "%ld %%", lroundf(w.humidity));
         lv_bar_set_value(c.hum_bar, lroundf(w.humidity), LV_ANIM_ON);
-        lv_label_set_text_fmt(c.wind_val, "%ld km/h %s", lroundf(w.wind_kmh), weather::cardinal(w.wind_dir));
+        label_printf(c.wind_val, "%ld km/h %s", lroundf(w.wind_kmh), weather::cardinal(w.wind_dir));
         lv_obj_remove_flag(c.wind_shaft, LV_OBJ_FLAG_HIDDEN);
         lv_obj_remove_flag(c.wind_head, LV_OBJ_FLAG_HIDDEN);
         set_wind_arrow(c, w.wind_dir);
-        lv_label_set_text_fmt(c.press_val, "%ld hPa", lroundf(w.pressure));
+        label_printf(c.press_val, "%ld hPa", lroundf(w.pressure));
         fill_chart(c, w);
     }
 
@@ -300,8 +343,8 @@ class WeatherScreen : public Screen {
         const int32_t y_lo = static_cast<int32_t>(floorf(lo - 1)) * 10;
         const int32_t y_hi = static_cast<int32_t>(ceilf(hi + 1)) * 10;
         lv_chart_set_axis_range(c.chart, LV_CHART_AXIS_PRIMARY_Y, y_lo, y_hi);
-        lv_label_set_text_fmt(c.chart_hi, "%ld°", lroundf(hi));
-        lv_label_set_text_fmt(c.chart_lo, "%ld°", lroundf(lo));
+        label_printf(c.chart_hi, "%ld°", lroundf(hi));
+        label_printf(c.chart_lo, "%ld°", lroundf(lo));
         lv_obj_align_to(c.chart_hi, c.chart, LV_ALIGN_OUT_LEFT_TOP, -6, 0);
         lv_obj_align_to(c.chart_lo, c.chart, LV_ALIGN_OUT_LEFT_BOTTOM, -6, 0);
 
@@ -384,10 +427,10 @@ class WeatherScreen : public Screen {
             struct tm t;
             const time_t when = static_cast<time_t>(report_.updated_utc);
             localtime_r(&when, &t);
-            lv_label_set_text_fmt(status_, LV_SYMBOL_REFRESH "  Open-Meteo  %02d:%02d", t.tm_hour, t.tm_min);
+            label_printf(status_, LV_SYMBOL_REFRESH "  Open-Meteo  %02d:%02d", t.tm_hour, t.tm_min);
         } else {
-            lv_label_set_text(status_, waiting_text());
-            if (!sliding_ && !report_.city[city_].valid) lv_label_set_text(cards_[front_].cond, waiting_text());
+            label_set(status_, waiting_text());
+            if (!sliding_ && !report_.city[city_].valid) label_set(cards_[front_].cond, waiting_text());
         }
     }
 
@@ -398,6 +441,7 @@ class WeatherScreen : public Screen {
     bool sliding_ = false;
     lv_obj_t *city_dots_[kCityCount] = {};
     lv_obj_t *status_ = nullptr;
+    lv_obj_t *progress_ = nullptr;
     weather::Report report_;
     uint32_t seen_version_ = 0;
 };

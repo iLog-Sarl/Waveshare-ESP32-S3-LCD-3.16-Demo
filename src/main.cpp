@@ -94,7 +94,8 @@ void setup() {
     // Sonde de latence sur le cœur 1 (celui de l'interruption de l'écran)
     if (!ws316::diag::latency_probe_start()) Serial.println("[diag] sonde de latence indisponible");
     Serial.println("[diag] commandes série : n = tableau suivant, c = clic, l = appui long, "
-                   "f = moniteur LVGL, m = mémoire, d = latences toutes les 2 s, p = recopie PSRAM");
+                   "f = moniteur LVGL, m = mémoire, b = cause du redémarrage, d = latences et charge du rendu "
+                   "toutes les 2 s, p = recopie PSRAM");
 }
 
 void loop() {
@@ -107,6 +108,10 @@ void loop() {
             case 'c': input::button_inject(input::ButtonEvent::Click); break;
             case 'l': input::button_inject(input::ButtonEvent::LongPress); break;
             case 'm': print_memory("demande"); break;
+            case 'b':
+                Serial.printf("[boot] cause du dernier redémarrage : %s, en marche depuis %lu s\n", reset_reason(),
+                              static_cast<unsigned long>(millis() / 1000));
+                break;
             case 'p': measure_psram_copy(); break;
             case 'f': {
                 ws316::display::LvglLock lock;
@@ -125,9 +130,14 @@ void loop() {
     if (millis() - last_diag >= 2000) {
         last_diag = millis();
         const ws316::diag::LatencyStats st = ws316::diag::latency_take();
+        const ws316::display::RenderStats rs = ws316::display::render_stats_take();
         if (diag_verbose) {
             Serial.printf("[diag] IT cœur 1 : intervalle max %lu µs, %lu blocage(s) > %lu µs\n",
                           (unsigned long)st.max_gap_us, (unsigned long)st.late, (unsigned long)ws316::diag::kLateUs);
+            const float s = rs.window_us / 1e6f;
+            Serial.printf("[diag] rendu : %.0f %% du cœur 1 (passage max %lu ms), recopie %.0f %%, %lu kpx/s\n",
+                          rs.busy_us / (rs.window_us / 100.0f), (unsigned long)(rs.max_frame_us / 1000),
+                          rs.flush_us / (rs.window_us / 100.0f), (unsigned long)(rs.flushed_px / s / 1000));
         }
     }
 

@@ -19,17 +19,22 @@ Un seul bouton : **BOOT**.
 |---|---|
 | clic | action du tableau affiché |
 | double clic | tableau suivant (glissement vertical) |
-| appui long (0,8 s) | luminosité 100 % → 50 % → 20 % |
+| appui long (0,8 s) | **fige l'affichage** (plus aucun changement automatique) / relance le défilement |
 
 Sans action sur le bouton pendant **30 s**, le tableau suivant s'affiche (le décompte
-repart à chaque clic et à chaque changement de tableau).
+repart à chaque clic et à chaque changement de tableau). Un **trait jaune de 1 px**, au
+bord droit de l'écran, descend pendant ces 30 s et remonte à chaque action sur le bouton.
+Affichage figé : le trait disparaît et les barres de temps restent vides ; les valeurs
+continuent d'être mises à jour, et clic / double clic fonctionnent toujours.
 
 1. **Météo du monde** : Sierre, Paris, Londres, New York, Pékin, Téhéran.
    Une carte par ville : pictogramme **animé** dessiné en primitives LVGL (soleil qui
    tourne, nuages qui dérivent, pluie, neige, éclairs, brouillard, lune et étoiles la nuit),
    fond en dégradé selon le temps, température, ressenti, min/max, heure locale de la
    ville, humidité, vent avec flèche orientée, pression, courbe des 24 prochaines heures.
-   **Clic : ville suivante, en glissant.** Données Open-Meteo (sans clé), toutes les 10 min.
+   **Ville suivante toutes les 5 s ou au clic, en glissant** (une barre bleue en bas montre
+   le temps restant) ; chaque passage commence par Sierre. Données Open-Meteo (sans clé),
+   toutes les 10 min.
 2. **Accélération & gyroscope** (QMI8658, 100 Hz) :
    - trièdre X/Y/Z en perspective dont chaque axe **s'allonge proportionnellement à
      l'accélération** (repères à ± 1 g), plus la résultante en blanc ;
@@ -37,14 +42,20 @@ repart à chaque clic et à chaque changement de tableau).
      et les courbes des 3 dernières secondes ;
    - niveau à bulle, roulis et tangage.
    **Clic : calibration du gyroscope** (poser la carte immobile 1 s).
-3. **Système ESP32-S3**, en trois pages pleine largeur qui glissent **toutes les 15 s
-   ou au clic** (un trait sous la page montre le temps restant) :
+3. **Système ESP32-S3**, en quatre pages pleine largeur qui changent d'un coup **toutes
+   les 15 s ou au clic** (un trait sous la page montre le temps restant ; chaque passage
+   reprend à la page qui suit la dernière vue) :
    - *Processeur* : température de la puce (jauge), puce, cœurs et fréquence, durée de
      marche, tâches FreeRTOS, cause du dernier redémarrage, radio, versions ;
    - *Mémoire* : SRAM, PSRAM et place du programme en jauges ; flash, plus grand bloc
      libre, minimum atteint, pile de la tâche LVGL ;
-   - *Liaisons* : Wi-Fi (réseau, signal, IP, MAC), tension système, horloge PCF85063,
-     relevés Open-Meteo réussis / échoués, heure réseau.
+   - *Wi-Fi* : réseau, signal, IP, MAC, et **courbe animée de la réception (dBm)** sur les
+     2 dernières minutes, relevée chaque seconde même quand la page n'est pas affichée ;
+   - *Horloge & services* : horloge PCF85063, heure réseau, relevés Open-Meteo réussis /
+     échoués, tension système, et une **horloge à aiguilles** (heure locale) à droite.
+
+   Les pages ne glissent plus : faire glisser une page de 800 × 236 demandait de la
+   redessiner à chaque image, ce qui saccadait.
 
 ## Mise en route
 
@@ -117,14 +128,24 @@ test/                     tests Unity sur PC : pio test -e native
   Détail des essais et méthode pour une autre dalle : README de WsLcd316Display.
 - **Journal et commandes série** (115200 bauds) : cause du dernier redémarrage (`[boot]`),
   mémoire et occupation de la réserve LVGL chaque minute (`[mem]`), Wi-Fi, heure et météo
-  (`[net]`), changement de tableau (`[ui]`). Commandes : `n` tableau suivant, `c` clic,
-  `l` appui long, `f` moniteur de performances LVGL (images/s, charge CPU), `m` mémoire, `d` latence des interruptions du cœur 1 toutes les 2 s
-  (sonde à 4 kHz), `p` durée d'une recopie PSRAM → SRAM, comparée au budget par tampon. Une erreur interne de LVGL appelle
+  (`[net]`), changements de tableau, ville, page et affichage figé (`[ui]`). Commandes : `n` tableau suivant, `c` clic,
+  `l` appui long (fige / relance), `f` moniteur de performances LVGL (images/s, charge CPU), `m` mémoire,
+  `b` cause du dernier redémarrage, `d` toutes les 2 s : latence des interruptions du cœur 1
+  (sonde à 4 kHz) et charge du rendu (part du cœur 1, plus long passage, pixels recopiés),
+  `p` durée d'une recopie PSRAM → SRAM, comparée au budget par tampon. Une erreur interne de LVGL appelle
   `abort()` : redémarrage avec trace plutôt qu'écran figé. Sous Windows, ouvrir le port
   avec DTR/RTS actifs (réglage par défaut de pyserial) peut redémarrer la carte.
 - **Police TrueType** (TinyTTF) : les polices compilées de LVGL n'ont pas d'accents
   (« Pékin », « Téhéran »). Montserrat est embarquée telle quelle et rendue à toute taille ;
   les symboles LVGL (`LV_SYMBOL_*`) passent directement à la police intégrée de repli.
+- **Rendu léger pour l'écran** : la flash (police TrueType) et la PSRAM (image) partagent le
+  même bus, et un rendu trop gourmand retarde la recopie des tampons de rebond : l'image se
+  décale. D'où : pas de crénage (TinyTTF relisait la police en flash pour chaque paire de
+  lettres) ; caches de glyphes assez grands, et chaque tableau dessiné une fois au démarrage,
+  écran éteint (~1,8 s), pour qu'aucun glyphe ne soit tracé pendant un changement de
+  tableau ; textes changés seulement s'ils diffèrent ; aiguilles de l'horloge dans des
+  cadres serrés. L'heure de l'en-tête a une case de largeur fixe par chiffre : elle ne
+  bouge plus. Mesures : README de WsLcd316Display.
 - **Mémoire LVGL en PSRAM** : avec le `malloc()` de la libc, tout bloc de moins de 4 Ko
   partait en SRAM interne (91 Ko libres une fois l'interface construite) ; avec
   l'allocateur intégré de LVGL et sa réserve en PSRAM, il reste ~190 Ko pour le Wi-Fi et le TLS.
